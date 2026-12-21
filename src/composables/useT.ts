@@ -3,6 +3,7 @@ import type { ComposerTranslation } from 'vue-i18n'
 import { useI18nKitState } from '../state'
 import { usePluralize } from './usePluralize'
 import type { PluralVars } from './usePluralize'
+import type { MessageKey } from '../types'
 
 export interface UseTReturn {
   /**
@@ -14,7 +15,7 @@ export interface UseTReturn {
    * t('buttons.submit')                     // 'Отправить'
    * t('greeting', { name: 'Danil' })        // 'Привет, Danil!'
    */
-  t: ComposerTranslation
+  t: (key: MessageKey, ...args: unknown[]) => ReturnType<ComposerTranslation>
 
   /**
    * Translates and pluralizes using ICU MessageFormat syntax.
@@ -77,6 +78,10 @@ export function useT(): UseTReturn {
     if (template === undefined && state.options.fallbackLocale) {
       const fb = state.i18n.global.getLocaleMessage(state.options.fallbackLocale) as Record<string, unknown>
       template = getRawMessage(fb, keyOrTemplate)
+    }
+
+    if (template === undefined && !keyOrTemplate.includes('{')) {
+      console.warn(`[vue-i18n-kit] Missing ICU key "${keyOrTemplate}"`)
     }
 
     // When the key is not found, treat the argument itself as a direct ICU template.

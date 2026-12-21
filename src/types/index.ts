@@ -134,6 +134,14 @@ export type I18nPlugin<TMeta extends Record<string, unknown> = Record<string, un
   readonly ready: Promise<void>
 }
 
+/**
+ * Augment this interface to type translation keys.
+ * `vue-i18n-kit types` writes the augmentation into the generated `.d.ts`.
+ */
+export interface Register {}
+
+export type MessageKey = Register extends { key: infer Key } ? Key : string
+
 export interface I18nPluginOptions {
   /** Default locale to use on startup */
   defaultLocale: string

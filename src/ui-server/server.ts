@@ -172,10 +172,16 @@ export function startUiServer(options: UiServerOptions = {}): void {
       ...(kitConfig?.ignore?.scanExclude ?? []),
     ]
     mkdirSync(dirname(entriesPath), { recursive: true })
-    writeFileSync(
-      entriesPath,
-      JSON.stringify(buildEntriesMap(cwd, scanExclude, kitConfig?.scanner?.include ?? []), null, 2) + '\n',
-    )
+    const scanned = buildEntriesMap(cwd, scanExclude, kitConfig?.scanner?.include ?? [])
+    const scannedEmpty = Object.keys(scanned).length === 0
+    const previous = existsSync(entriesPath) ? readFileSync(entriesPath, 'utf-8') : ''
+    let previousCount = 0
+    try { previousCount = Object.keys(JSON.parse(previous) as object).length } catch { previousCount = 0 }
+    if (scannedEmpty && previousCount > 0) {
+      console.warn('[vue-i18n-kit] Usage scan found no keys; keeping the existing usage map.')
+    } else {
+      writeFileSync(entriesPath, JSON.stringify(scanned, null, 2) + '\n')
+    }
   } catch (error) {
     console.warn('[vue-i18n-kit] Could not refresh the usage map:', error)
   }
@@ -282,6 +288,14 @@ export function startUiServer(options: UiServerOptions = {}): void {
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const urlPath = (req.url ?? '/').split('?')[0]
+
+    const origin = req.headers.origin
+    const localOrigin = !origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(String(origin))
+    if (!localOrigin && req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(403, { 'Content-Type': 'text/plain' })
+      res.end('Locale editor accepts writes only from localhost')
+      return
+    }
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE', 'Access-Control-Allow-Headers': 'Content-Type' })
@@ -878,7 +892,7 @@ export function startUiServer(options: UiServerOptions = {}): void {
     serveFile(res, join(publicDir, 'index.html'))
   })
 
-  server.listen(port, () => {
+  server.listen(port, '127.0.0.1', () => {
     console.log(`\n  vue-i18n-kit — Locale Editor\n`)
     console.log(`  ➜  http://localhost:${port}/\n`)
   })

@@ -15,13 +15,22 @@ const KEY_RE = /(?<![a-zA-Z])(?:\$t|tm?)\s*\(\s*['"`]([^'"`\n]+)['"`]/g
  * Converts a glob pattern (with / separators and * / **) to a RegExp
  * for matching relative file paths.
  */
+function expandBraces(pattern: string): string[] {
+  const match = /\{([^{}]+)\}/.exec(pattern)
+  if (!match || match.index === undefined) return [pattern]
+  const prefix = pattern.slice(0, match.index)
+  const suffix = pattern.slice(match.index + match[0].length)
+  return match[1].split(',').flatMap((option) => expandBraces(prefix + option.trim() + suffix))
+}
+
 function globToRegex(pattern: string): RegExp {
-  const escaped = pattern
+  const body = expandBraces(pattern).map((one) => one
     .replace(/\./g, '\\.')
-    .replace(/\*\*\//g, '(.+/)?')
+    .replace(/\*\*\//g, '(?:.+/)?')
     .replace(/\*\*/g, '.*')
     .replace(/\*/g, '[^/]*')
-  return new RegExp('^' + escaped + '(/.*)?$')
+  ).join('|')
+  return new RegExp('^(?:' + body + ')(?:/.*)?$')
 }
 
 function isExcludedPath(relPath: string, excludePatterns: string[]): boolean {

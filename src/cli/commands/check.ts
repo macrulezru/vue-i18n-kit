@@ -2,6 +2,7 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { compareLocales } from '../../utils/localeKeys.js'
 import { mergeMessages } from '../../utils/mergeMessages.js'
+import { findLocaleRuleIssues } from '../../utils/localeRules.js'
 import { readConfig, resolveExtendsDir, readBaseLocales } from '../../config/index.js'
 
 export interface CheckOptions {
@@ -60,27 +61,36 @@ export function runCheck(options: CheckOptions): void {
   }
 
   const mismatches = compareLocales(reference, others)
+  const ruleIssues = findLocaleRuleIssues(locales, refLocale, kit?.rules ?? {})
 
-  if (mismatches.length === 0) {
+  if (mismatches.length === 0 && ruleIssues.length === 0) {
     console.log(`✓ All locales are complete (reference: ${refLocale})`)
     return
   }
 
-  process.stderr.write(`\n✗ Incomplete translations (reference: "${refLocale}"):\n\n`)
-
-  for (const m of mismatches) {
-    process.stderr.write(`  Locale "${m.locale}":\n`)
-    if (m.missing.length) {
-      process.stderr.write(`    Missing keys (${m.missing.length}):\n`)
-      m.missing.forEach((k) => process.stderr.write(`      - ${k}\n`))
+  if (mismatches.length) {
+    process.stderr.write(`\n✗ Incomplete translations (reference: "${refLocale}"):\n\n`)
+    for (const m of mismatches) {
+      process.stderr.write(`  Locale "${m.locale}":\n`)
+      if (m.missing.length) {
+        process.stderr.write(`    Missing keys (${m.missing.length}):\n`)
+        m.missing.forEach((k) => process.stderr.write(`      - ${k}\n`))
+      }
+      if (m.extra.length) {
+        process.stderr.write(`    Extra keys (${m.extra.length}):\n`)
+        m.extra.forEach((k) => process.stderr.write(`      + ${k}\n`))
+      }
     }
-    if (m.extra.length) {
-      process.stderr.write(`    Extra keys (${m.extra.length}):\n`)
-      m.extra.forEach((k) => process.stderr.write(`      + ${k}\n`))
+  }
+
+  if (ruleIssues.length) {
+    process.stderr.write(`\n⚠ Rule warnings (${ruleIssues.length}, reference: "${refLocale}"):\n`)
+    for (const issue of ruleIssues) {
+      process.stderr.write(`  ${issue.locale} ${issue.key}: ${issue.message}\n`)
     }
   }
 
   process.stderr.write('\n')
 
-  if (fail) process.exit(1)
+  if (fail && mismatches.length) process.exit(1)
 }

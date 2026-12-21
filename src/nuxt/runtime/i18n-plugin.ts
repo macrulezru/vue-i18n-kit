@@ -61,6 +61,10 @@ export default defineNuxtPlugin({
     useHead({
       htmlAttrs: {
         lang: plugin.service.locale,
+        dir: () => {
+          const meta = config.locales[plugin.service.locale.value] as { direction?: string } | undefined
+          return meta?.direction === 'rtl' ? 'rtl' : 'ltr'
+        },
       },
     })
 

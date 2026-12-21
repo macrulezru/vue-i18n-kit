@@ -4,6 +4,7 @@ import NavBar from './components/NavBar.vue'
 import HomePage from './components/HomePage.vue'
 import StatsPage from './components/StatsPage.vue'
 import { useT, useLocale } from 'vue-i18n-kit'
+import kitPackage from '../../package.json'
 
 const { t } = useT()
 const { isLoading } = useLocale()
@@ -28,7 +29,7 @@ const page = ref<'home' | 'stats'>('home')
     <footer class="footer">
       <span>{{ t('footer.tagline') }}</span>
       <span class="footer-hint">{{ t('locale.hint') }}</span>
-      <span class="footer-version">{{ t('footer.version', { version: '0.4.5' }) }}</span>
+      <span class="footer-version">{{ t('footer.version', { version: kitPackage.version }) }}</span>
     </footer>
   </div>
 </template>

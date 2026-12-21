@@ -1,4 +1,4 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import type { App, Ref, ComputedRef } from 'vue'
 import { createI18nInstance } from './createI18n'
 import { I18N_KIT_KEY } from './state'
@@ -229,6 +229,20 @@ export function createVueI18nPlugin<
       )
       app.provide(I18N_KIT_KEY, state)
       app.use(i18n)
+
+      const applyDocumentLocale = () => {
+        if (typeof document === 'undefined') return
+        const localeRef = i18n.global.locale as { value?: string } | string
+        const code = typeof localeRef === 'string' ? localeRef : String(localeRef.value ?? '')
+        const meta = extractMeta(options.locales[code] ?? {}) as { direction?: 'ltr' | 'rtl' } | undefined
+        document.documentElement.lang = code
+        if (meta?.direction) document.documentElement.dir = meta.direction
+      }
+      applyDocumentLocale()
+      watch(() => {
+        const localeRef = i18n.global.locale as { value?: string } | string
+        return typeof localeRef === 'string' ? localeRef : localeRef.value
+      }, applyDocumentLocale)
 
       // Async bootstrap: load the initial locale if it's a lazy function or has namespaces.
       // `ready` lets an async Nuxt plugin wait, so SSR does not render raw keys.

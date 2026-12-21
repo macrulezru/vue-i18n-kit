@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import LocaleTable from './components/LocaleTable.vue'
 import Dashboard from './components/Dashboard.vue'
 import Icon from './components/Icon.vue'
@@ -44,6 +44,7 @@ const staleKeys       = ref<string[]>([])
 const staleTracking   = ref(false)
 const memoryEnabled   = ref(true)
 const namespacesMode  = ref(false)
+const inheritedKeys   = ref<Record<string, string[]>>({})
 
 // Auto-save indicator
 const isSaving  = ref(0)
@@ -149,10 +150,19 @@ function deleteNestedKey(obj: Record<string, unknown>, path: string): void {
 
 // ── Reload locale (SSE-triggered) ─────────────────────────────────────────────
 
+async function loadLocaleBundle(code: string) {
+  const [raw, project] = await Promise.all([
+    fetch(`/api/locale/${code}`).then(r => r.json()),
+    fetch(`/api/locale/${code}?source=project`).then(r => r.json()),
+  ])
+  rawLocaleData.value = { ...rawLocaleData.value, [code]: raw }
+  inheritedKeys.value = { ...inheritedKeys.value, [code]: project.inherited ?? [] }
+  return raw
+}
+
 async function reloadLocale(code: string) {
   try {
-    const raw = await fetch(`/api/locale/${code}`).then(r => r.json())
-    rawLocaleData.value = { ...rawLocaleData.value, [code]: raw }
+    const raw = await loadLocaleBundle(code)
     const flat: Record<string, string> = {}
     function flatten(o: Record<string, unknown>, prefix = '') {
       for (const [k, v] of Object.entries(o)) {
@@ -476,10 +486,12 @@ const quickOpenResults = computed(() => {
   return allKeys.value.filter(k => k.toLowerCase().includes(q)).slice(0, 50)
 })
 
+const quickOpenInput = ref<HTMLInputElement | null>(null)
 function openQuickOpen() {
   showQuickOpen.value = true
   quickOpenQuery.value = ''
   quickOpenSel.value = 0
+  nextTick(() => quickOpenInput.value?.focus())
 }
 function closeQuickOpen() { showQuickOpen.value = false }
 
@@ -758,8 +770,7 @@ onMounted(async () => {
   if (!referenceLocale.value) referenceLocale.value = config.locales[0]?.code ?? ''
 
   await Promise.all(config.locales.map(async locale => {
-    const raw = await fetch(`/api/locale/${locale.code}`).then(r => r.json())
-    rawLocaleData.value = { ...rawLocaleData.value, [locale.code]: raw }
+    await loadLocaleBundle(locale.code)
     const messages = await fetchLocale(locale.code)
     localeData.value = { ...localeData.value, [locale.code]: messages }
   }))
@@ -849,11 +860,11 @@ onMounted(async () => {
         <button class="header-icon-btn" title="Find &amp; Replace (Ctrl+H)" @click="showFindReplace = true">
           <Icon name="replace" :size="13" />
         </button>
-        <button class="header-icon-btn" title="Translate missing (LibreTranslate)" @click="openTranslate">
-          <Icon name="languages" :size="13" />
+        <button class="header-icon-btn header-icon-btn--label" title="Translate missing (LibreTranslate)" @click="openTranslate">
+          <Icon name="languages" :size="13" /><span>Translate</span>
         </button>
-        <button class="header-icon-btn" title="Sort keys alphabetically" @click="showSortConfirm = true">
-          <Icon name="sort" :size="13" />
+        <button class="header-icon-btn header-icon-btn--label" title="Sort keys alphabetically" @click="showSortConfirm = true">
+          <Icon name="sort" :size="13" /><span>Sort</span>
         </button>
         <button class="header-icon-btn" title="Add locale" @click="openAddLocale">
           <Icon name="globe" :size="13" />
@@ -861,12 +872,12 @@ onMounted(async () => {
         <!-- Export dropdown -->
         <div class="header-dropdown" @click.stop>
           <button
-            class="header-icon-btn"
+            class="header-icon-btn header-icon-btn--label"
             :class="{ active: showExportMenu }"
             title="Export"
             @click="showExportMenu = !showExportMenu; showImportMenu = false"
           >
-            <Icon name="download" :size="13" />
+            <Icon name="download" :size="13" /><span>Export</span>
           </button>
           <div v-if="showExportMenu" class="header-dropdown-menu">
             <button class="header-dropdown-item" @click="exportCsv(); showExportMenu = false">
@@ -885,12 +896,12 @@ onMounted(async () => {
         <!-- Import dropdown -->
         <div class="header-dropdown" @click.stop>
           <button
-            class="header-icon-btn"
+            class="header-icon-btn header-icon-btn--label"
             :class="{ active: showImportMenu }"
             title="Import"
             @click="showImportMenu = !showImportMenu; showExportMenu = false"
           >
-            <Icon name="upload" :size="13" />
+            <Icon name="upload" :size="13" /><span>Import</span>
           </button>
           <div v-if="showImportMenu" class="header-dropdown-menu">
             <label class="header-dropdown-item">
@@ -1047,6 +1058,7 @@ onMounted(async () => {
       :rules="configRules"
       :memory-enabled="memoryEnabled"
       :namespaces-mode="namespacesMode"
+      :inherited-keys="inheritedKeys"
       @save="(c, k, v) => applyTranslation(c, k, v)"
       @delete-key="handleDeleteKey"
       @delete-keys="handleBatchDeleteKeys"
@@ -1100,6 +1112,7 @@ onMounted(async () => {
             v-model="quickOpenQuery"
             class="qo-input"
             placeholder="Jump to key…"
+            ref="quickOpenInput"
             autofocus
             @keydown="quickOpenKeydown"
           />
@@ -1452,13 +1465,14 @@ onMounted(async () => {
 
 .header-actions { display: flex; align-items: center; gap: 2px; margin-left: auto; }
 .header-icon-btn {
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: center; justify-content: center; gap: 4px;
   width: 30px; height: 30px; border: 1px solid transparent; border-radius: 6px;
   background: transparent; color: #52525b; cursor: pointer;
   transition: background 0.12s, color 0.12s, border-color 0.12s;
 }
 .header-icon-btn:hover { background: #27272a; color: #a1a1aa; border-color: #3f3f46; }
 .header-icon-btn.active { background: #27272a; color: #818cf8; border-color: rgba(129,140,248,0.3); }
+.header-icon-btn--label { width: auto; padding: 0 8px; font-size: 11px; }
 .header-icon-btn:disabled { opacity: 0.3; cursor: default; }
 .header-sep { width: 1px; height: 18px; background: #27272a; margin: 0 2px; }
 

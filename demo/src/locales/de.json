@@ -19,16 +19,24 @@
   },
   "stats": {
     "title": "Statistiken",
+    "subtitle": "Zahlen und Daten im Format der aktiven Sprache",
     "users": "{count, plural, one {# Benutzer} other {# Benutzer}}",
-    "orders": "{count, plural, one {# Bestellung} other {# Bestellungen}}"
+    "orders": "{count, plural, one {# Bestellung} other {# Bestellungen}}",
+    "messages": "{count, plural, one {# Nachricht} other {# Nachrichten}}",
+    "revenue": "Umsatz",
+    "report_date": "Berichtsdatum",
+    "growth": "Wachstum in diesem Monat"
   },
   "locale": {
-    "label": "Sprache"
+    "label": "Sprache",
+    "hint": "Sprache wechseln, um Lazy Loading und den Editor zu sehen"
   },
   "common": {
-    "loading": "Laden…"
+    "loading": "Laden…",
+    "try_editor": "Text berühren, um den Editor zu öffnen"
   },
   "footer": {
-    "tagline": "Erstellt mit vue-i18n-kit · Open Source · MIT"
+    "tagline": "Erstellt mit vue-i18n-kit · Open Source · MIT",
+    "version": "v{version}"
   }
 }

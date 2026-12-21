@@ -11,7 +11,7 @@ export { useNamespace } from './composables/useNamespace'
 export type { UseNamespaceReturn } from './composables/useNamespace'
 
 // Types
-export type { I18nPluginOptions, LocaleMessages, LocaleEntry, LocaleDefinition, LocaleInfo, I18nService, I18nPlugin } from './types'
+export type { I18nPluginOptions, LocaleMessages, LocaleEntry, LocaleDefinition, LocaleInfo, I18nService, I18nPlugin, Register, MessageKey } from './types'
 export type { UseLocaleReturn } from './composables/useLocale'
 export type { UseTReturn } from './composables/useT'
 export type { UseAvailableLocalesReturn } from './composables/useAvailableLocales'

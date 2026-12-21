@@ -77,7 +77,8 @@ function registerPlugin(
 
 async function loadVitePlugins(): Promise<{
   vueI18nDevPlugin: (options?: I18nDevPluginOptions) => VitePlugin
-  vueI18nCheckPlugin: (options?: { localesDir?: string; defaultLocale?: string; failOnMissing?: boolean }) => VitePlugin
+  vueI18nCheckPlugin: (options?: { localesDir?: string; defaultLocale?: string; failOnMissing?: boolean; rules?: Record<string, unknown> }) => VitePlugin
+  vueI18nNamespacePlugin: (options?: { dir?: string }) => VitePlugin
 }> {
   const candidates = [
     join(moduleDir, '..', 'vite-plugin', 'index.mjs'),
@@ -92,6 +93,7 @@ async function loadVitePlugins(): Promise<{
   return {
     vueI18nDevPlugin: mod.vueI18nDevPlugin,
     vueI18nCheckPlugin: mod.vueI18nCheckPlugin,
+    vueI18nNamespacePlugin: mod.vueI18nNamespacePlugin,
   }
 }
 
@@ -174,13 +176,18 @@ export default async function vueI18nKitNuxtModule(
 
   const vite = await loadVitePlugins()
 
+  const kitConfig = readConfig(nuxt.options.rootDir)
   if (options.check !== false) {
     vitePlugins.push(vite.vueI18nCheckPlugin({
       localesDir: discovered.localesDir,
       defaultLocale,
       failOnMissing: options.failOnMissing === true,
+      rules: kitConfig?.rules as Record<string, unknown> | undefined,
     }))
   }
+
+  const splitDir = ['locales/split', 'src/locales/split'].find((dir) => existsSync(join(nuxt.options.rootDir, dir)))
+  if (splitDir) vitePlugins.push(vite.vueI18nNamespacePlugin({ dir: splitDir }))
 
   if (nuxt.options.dev && options.devEditor !== false) {
     registerPlugin(nuxt, resolveRuntime('inspect-plugin'))
