@@ -17,6 +17,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - Dev overlay bootstrap no longer touches `window` or `document` during SSR, so the overlay virtual module can be imported by Nuxt.
+- Saving a translation writes one key. A whole-file save no longer copies unchanged `extends` keys into the project locale file, and a locked inherited key no longer blocks an unrelated save.
+- `extends` is merged under project messages in the Vue plugin, the Vite check plugin, the Nuxt locale loader, and `vue-i18n-kit check`.
+- The UI server rebuilds `locales.entries.json` on start. An empty usage map is shown as "not built" instead of marking every key unused.
+- The scanner reads `scanner.include`, `scanner.exclude`, and `ignore.scanExclude`.
+- Escape closes the editor dialogs. Namespace messages merge deeply.
 
 ---
 

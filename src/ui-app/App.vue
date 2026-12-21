@@ -11,7 +11,7 @@ import {
   fetchConfig, fetchLocale, fetchEntries, fetchNotes, fetchGitStatus,
   fetchStale, markReviewed,
   exportXliff, exportPo, importTranslations,
-  createKey, deleteKey, renameKey, duplicateKey, saveNote,
+  createKey, deleteKey, renameKey, duplicateKey, saveNote, saveLocaleValue,
   batchDeleteKeys, sortKeys, translateMissing, addLocale,
   clearMemory, exportMemoryUrl,
 } from './api'
@@ -206,12 +206,11 @@ async function applyTranslation(code: string, key: string, value: string, pushUn
   setNestedValue(rawLocaleData.value[code], key, value)
   isSaving.value++
   try {
-    await fetch(`/api/locale/${code}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(rawLocaleData.value[code]),
-    })
+    await saveLocaleValue(code, key, value)
     lastSaved.value = new Date()
+  } catch (e: unknown) {
+    toast(e instanceof Error ? e.message : 'Save failed', 'error')
+    await reloadLocale(code)
   } finally {
     isSaving.value--
   }
@@ -477,7 +476,11 @@ const quickOpenResults = computed(() => {
   return allKeys.value.filter(k => k.toLowerCase().includes(q)).slice(0, 50)
 })
 
-function openQuickOpen() { showQuickOpen.value = true; quickOpenQuery.value = ''; quickOpenSel.value = 0 }
+function openQuickOpen() {
+  showQuickOpen.value = true
+  quickOpenQuery.value = ''
+  quickOpenSel.value = 0
+}
 function closeQuickOpen() { showQuickOpen.value = false }
 
 function quickOpenKeydown(e: KeyboardEvent) {
@@ -720,8 +723,10 @@ function handleGlobalKey(e: KeyboardEvent) {
   if (e.ctrlKey && e.key === 'z') { e.preventDefault(); handleUndo() }
   if (e.key === '?' && !e.ctrlKey && !e.altKey) { e.preventDefault(); showShortcuts.value = !showShortcuts.value }
   if (e.key === 'Escape') {
+    if (showQuickOpen.value)   { closeQuickOpen(); return }
+    if (showFindReplace.value) { showFindReplace.value = false; return }
     if (showShortcuts.value)   { showShortcuts.value = false;   return }
-    if (showSettings)          { showSettings.value = false;    return }
+    if (showSettings.value)    { showSettings.value = false;    return }
     if (showTranslate.value)   { showTranslate.value = false;   return }
     if (showSortConfirm.value) { showSortConfirm.value = false; return }
     if (showAddLocale.value)   { showAddLocale.value = false;   return }

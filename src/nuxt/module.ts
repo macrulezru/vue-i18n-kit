@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { readConfig, resolveExtendsDir } from '../config/index'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { discoverNuxtLocales, nuxtLocalesPlugin } from './discover'
 import type { I18nDevPluginOptions, VitePlugin } from '../vite-plugin/index'
@@ -158,7 +159,16 @@ export default async function vueI18nKitNuxtModule(
         locales: localeMeta,
       }
       registerPlugin(nuxt, resolveRuntime('i18n-plugin'))
-      vitePlugins.push(nuxtLocalesPlugin(discovered.locales))
+      const kit = readConfig(nuxt.options.rootDir)
+      const extendsDir = kit ? resolveExtendsDir(nuxt.options.rootDir, kit) : null
+      const baseFiles: Record<string, string> = {}
+      if (extendsDir) {
+        for (const locale of discovered.locales) {
+          const baseFile = join(extendsDir, `${locale.code}.json`)
+          if (existsSync(baseFile)) baseFiles[locale.code] = baseFile
+        }
+      }
+      vitePlugins.push(nuxtLocalesPlugin(discovered.locales, baseFiles))
     }
   }
 

@@ -1,6 +1,8 @@
 import { readdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { compareLocales } from '../../utils/localeKeys.js'
+import { mergeMessages } from '../../utils/mergeMessages.js'
+import { readConfig, resolveExtendsDir, readBaseLocales } from '../../config/index.js'
 
 export interface CheckOptions {
   dir: string
@@ -32,6 +34,15 @@ export function runCheck(options: CheckOptions): void {
       locales[locale] = JSON.parse(readFileSync(join(dir, file), 'utf-8')) as Record<string, unknown>
     } catch {
       console.error(`✗ Failed to parse: ${file}`)
+    }
+  }
+
+  const kit = readConfig(process.cwd())
+  const extendsDir = kit ? resolveExtendsDir(process.cwd(), kit) : null
+  if (extendsDir) {
+    const baseLocales = readBaseLocales(extendsDir)
+    for (const [code, messages] of Object.entries(locales)) {
+      if (baseLocales[code]) locales[code] = mergeMessages(baseLocales[code], messages)
     }
   }
 

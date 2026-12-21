@@ -11,8 +11,7 @@
  *  3. Extracts the specific key value from each locale (dot-notation)
  *
  * On save:
- *  - Merges the edited value back into the full messages object
- *  - Sends PUT /api/locale/:code for each changed locale
+ *  - Sends PUT /api/locale/:code/value for each changed locale
  *  - The server writes to disk → Vite's file watcher triggers HMR automatically
  *
  * Keyboard: Escape = cancel popup / close iframe  |  Ctrl+Enter / ⌘+Enter = save
@@ -25,7 +24,7 @@ import type { I18nEditPayload } from './eventBus'
 
 const props = defineProps<{
   uiUrl: string
-  /** Width of the iframe editor panel. @default '480px' */
+  /** Width of the iframe editor panel. @default '100vw' */
   iframeWidth?: string
 }>()
 
@@ -154,17 +153,16 @@ async function saveAll(): Promise<void> {
   try {
     await Promise.all(
       changedLocales.value.map(async (l) => {
-        const updated = setNestedValue(fullMessages.value[l.code] ?? {}, editKey.value, draftValues.value[l.code])
-        const res = await fetch(`${props.uiUrl}/api/locale/${l.code}`, {
+        const res = await fetch(`${props.uiUrl}/api/locale/${encodeURIComponent(l.code)}/value`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(updated),
+          body: JSON.stringify({ key: editKey.value, value: draftValues.value[l.code] }),
         })
         if (!res.ok) {
           const text = await res.text()
           throw new Error(text || `Failed to save "${l.code}"`)
         }
-        // Update stored values after confirmed save
+        const updated = setNestedValue(fullMessages.value[l.code] ?? {}, editKey.value, draftValues.value[l.code])
         fullMessages.value[l.code] = updated
         savedValues.value[l.code] = draftValues.value[l.code]
       }),

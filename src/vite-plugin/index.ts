@@ -2,6 +2,8 @@ import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, statSy
 import { resolve, join, dirname } from 'node:path'
 import { compareLocales } from '../utils/localeKeys'
 import { buildEntriesMap } from '../utils/scanner'
+import { mergeMessages } from '../utils/mergeMessages'
+import { readConfig, resolveExtendsDir, readBaseLocales } from '../config/index'
 import type { LocaleMismatch } from '../utils/localeKeys'
 
 // ResolvedConfig used only internally — Plugin is NOT imported to avoid
@@ -142,11 +144,16 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
   const { localesDir = 'src/locales', defaultLocale, failOnMissing = false } = options
 
   let resolvedLocalesDir = ''
+  let baseLocales: Record<string, Record<string, unknown>> = {}
+  const localeFiles = new Map<string, string>()
 
   function runCheck(
     emit: (type: 'warn' | 'error', message: string) => void,
   ): void {
     const locales = loadLocaleFiles(resolvedLocalesDir)
+    for (const [code, messages] of Object.entries(locales)) {
+      if (baseLocales[code]) locales[code] = mergeMessages(baseLocales[code], messages)
+    }
     const localeNames = Object.keys(locales)
     if (localeNames.length < 2) return
 
@@ -177,6 +184,30 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
     configResolved(config: unknown) {
       const cfg = config as ResolvedConfig
       resolvedLocalesDir = resolve(cfg.root, localesDir)
+      const kit = readConfig(cfg.root)
+      const extendsDir = kit ? resolveExtendsDir(cfg.root, kit) : null
+      baseLocales = extendsDir ? readBaseLocales(extendsDir) : {}
+      localeFiles.clear()
+      if (kit?.locales.length) {
+        for (const locale of kit.locales) localeFiles.set(resolve(cfg.root, locale.path), locale.code)
+      } else if (existsSync(resolvedLocalesDir)) {
+        for (const file of readdirSync(resolvedLocalesDir).filter((name) => name.endsWith('.json'))) {
+          localeFiles.set(join(resolvedLocalesDir, file), file.slice(0, -5))
+        }
+      }
+    },
+
+    transform(code: string, id: string) {
+      const file = id.split('?')[0]
+      const locale = localeFiles.get(file)
+      const base = locale ? baseLocales[locale] : undefined
+      if (!base) return
+      try {
+        const project = JSON.parse(code) as Record<string, unknown>
+        return JSON.stringify(mergeMessages(base, project))
+      } catch {
+        return
+      }
     },
 
     buildStart() {
@@ -317,7 +348,12 @@ export function vueI18nMapPlugin(options: I18nMapPluginOptions): VitePlugin {
       cfg.logger.info(`[vue-i18n-kit] Locale map written to ${output}`)
 
       // ── locales.entries.json ─────────────────────────────────────────────
-      const entriesMap = buildEntriesMap(root)
+      const kit = readConfig(root)
+      const scanExclude = [
+        ...(kit?.scanner?.exclude ?? []),
+        ...(kit?.ignore?.scanExclude ?? []),
+      ]
+      const entriesMap = buildEntriesMap(root, scanExclude, kit?.scanner?.include ?? [])
       const entriesOutput = output.replace(/[^/\\]+$/, 'locales.entries.json')
       writeFileSync(
         resolve(root, entriesOutput),
@@ -614,7 +650,7 @@ export interface I18nDevPluginOptions {
   /**
    * Width of the iframe editor panel opened via «Open in editor panel».
    * Accepts any valid CSS width value.
-   * @default '480px'
+   * @default '100vw'
    */
   iframeWidth?: string
 }

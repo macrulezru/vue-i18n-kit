@@ -237,3 +237,19 @@ describe('createVueI18nPlugin — persistLocale', () => {
     expect(state.i18n.global.locale.value).toBe('en')
   })
 })
+
+describe('createVueI18nPlugin — base locales', () => {
+  it('merges base messages under project messages', () => {
+    const app = createApp({ render: () => h('div') })
+    app.use(createVueI18nPlugin({
+      defaultLocale: 'en',
+      locales: { en: { home: { title: 'Project' } } },
+      baseLocales: { en: { home: { title: 'Base', subtitle: 'Shared' }, brand: 'Acme' } },
+    }))
+    const messages = getState(app).i18n.global.getLocaleMessage('en')
+    expect(messages).toEqual({
+      home: { title: 'Project', subtitle: 'Shared' },
+      brand: 'Acme',
+    })
+  })
+})

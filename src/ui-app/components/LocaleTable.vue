@@ -631,7 +631,8 @@ function cellClass(key: string, code: string) {
   const lenWarn  = lenFactor > 0 && !editing && !missing && !empty && lengthRatio(key, code) > lenFactor
   const minLen   = rules?.minValueLength ?? 0
   const tooShort = minLen > 0 && !editing && !missing && !empty && (props.localeData[code]?.[key]?.length ?? 0) < minLen
-  const unused   = !props.entries[key]?.length
+  const usageKnown = Object.keys(props.entries).length > 0
+  const unused   = usageKnown && !props.entries[key]?.length
   const isDup    = (rules?.warnOnDuplicateValues !== false) && (props.duplicateKeys?.includes(key) ?? false)
   return { missing, empty, editing, mismatch, 'tag-warn': tagWarn, 'icu-err': icuErr, 'len-warn': lenWarn || tooShort, 'key-unused': unused && !missing, 'is-dup': isDup && !missing && !empty }
 }
@@ -824,7 +825,7 @@ function fileUrl(file: string): string {
                   <span v-if="staleKeys?.includes(row.key)" class="badge-stale" title="Reference value changed — needs review"><Icon name="clock" :size="8" />outdated</span>
                   <span v-if="notes[row.key]" class="note-indicator" :title="notes[row.key]"><Icon name="note" :size="9" /></span>
                   <span v-if="duplicateKeys?.includes(row.key)" class="badge-dup" title="Same value in all locales"><Icon name="shuffle" :size="8" />dup</span>
-                  <span v-if="!phantomKeys?.includes(row.key) && !entries[row.key]?.length" class="badge-unused"><Icon name="zap" :size="8" />unused</span>
+                  <span v-if="Object.keys(entries).length && !phantomKeys?.includes(row.key) && !entries[row.key]?.length" class="badge-unused"><Icon name="zap" :size="8" />unused</span>
                   <div class="key-actions" @click.stop>
                     <template v-if="!phantomKeys?.includes(row.key)">
                       <button class="btn-action" title="Rename" :disabled="isLocked(row.key)" @click.stop="openRename(row.key)"><Icon name="edit" :size="11" /></button>

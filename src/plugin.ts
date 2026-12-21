@@ -4,6 +4,7 @@ import { createI18nInstance } from './createI18n'
 import { I18N_KIT_KEY } from './state'
 import type { I18nKitState } from './state'
 import { loadLocale } from './utils/loadLocale'
+import { mergeMessages } from './utils/mergeMessages'
 import { loadPersistedLocale, saveLocale } from './utils/persistLocale'
 import { extractMessages, extractMeta, extractNamespaces, extractEagerNamespaces } from './utils/localeEntry'
 import type { I18nPluginOptions, LocaleMessages, I18nPlugin, I18nService, LocaleInfo } from './types'
@@ -35,7 +36,10 @@ export async function loadOneNamespace(
 
   // Merge namespace keys under the locale's existing messages
   const existing = (state.i18n.global.getLocaleMessage(lang) as Record<string, unknown>) ?? {}
-  state.i18n.global.setLocaleMessage(lang, { ...existing, ...nsMessages })
+  state.i18n.global.setLocaleMessage(
+    lang,
+    mergeMessages(existing, nsMessages as Record<string, unknown>) as typeof existing,
+  )
 
   nsMap.add(ns)
   state.loadedNamespaces.set(lang, nsMap)
@@ -67,7 +71,7 @@ export async function setLocale(state: I18nKitState, lang: string): Promise<void
     // Load monolithic messages if present and not yet loaded
     if (messageSource && !loadedLocales.has(lang)) {
       const messages = await loadLocale(messageSource)
-      i18n.global.setLocaleMessage(lang, messages)
+      i18n.global.setLocaleMessage(lang, await withBaseMessages(options, lang, messages))
       loadedLocales.add(lang)
     }
 
@@ -194,7 +198,7 @@ export function createVueI18nPlugin<
       const initialEntry = options.locales[requestedLocale]
       const initialMessages_ = initialEntry ? extractMessages(initialEntry) : undefined
       if (initialMessages_ && typeof initialMessages_ !== 'function') {
-        initialMessages[requestedLocale] = initialMessages_ as LocaleMessages
+        initialMessages[requestedLocale] = mergeBaseSync(options, requestedLocale, initialMessages_ as LocaleMessages)
         loadedLocales.add(requestedLocale)
       }
 
@@ -204,7 +208,7 @@ export function createVueI18nPlugin<
         const fallbackEntry = options.locales[fallbackLocale]
         const fallbackMessages_ = fallbackEntry ? extractMessages(fallbackEntry) : undefined
         if (fallbackMessages_ && typeof fallbackMessages_ !== 'function') {
-          initialMessages[fallbackLocale] = fallbackMessages_ as LocaleMessages
+          initialMessages[fallbackLocale] = mergeBaseSync(options, fallbackLocale, fallbackMessages_ as LocaleMessages)
           loadedLocales.add(fallbackLocale)
         }
       }
@@ -262,6 +266,27 @@ async function loadFallbackMessages(state: I18nKitState): Promise<void> {
   const messageSource = extractMessages(entry)
   if (!messageSource) return
   const messages = await loadLocale(messageSource)
-  state.i18n.global.setLocaleMessage(fallback, messages)
+  state.i18n.global.setLocaleMessage(fallback, await withBaseMessages(state.options, fallback, messages))
   state.loadedLocales.add(fallback)
+}
+
+async function withBaseMessages(
+  options: I18nPluginOptions,
+  lang: string,
+  messages: LocaleMessages,
+): Promise<LocaleMessages> {
+  const baseSource = options.baseLocales?.[lang]
+  if (!baseSource) return messages
+  const base = await loadLocale(baseSource)
+  return mergeMessages(base as Record<string, unknown>, messages as Record<string, unknown>) as LocaleMessages
+}
+
+function mergeBaseSync(
+  options: I18nPluginOptions,
+  lang: string,
+  messages: LocaleMessages,
+): LocaleMessages {
+  const baseSource = options.baseLocales?.[lang]
+  if (!baseSource || typeof baseSource === 'function') return messages
+  return mergeMessages(baseSource as Record<string, unknown>, messages as Record<string, unknown>) as LocaleMessages
 }

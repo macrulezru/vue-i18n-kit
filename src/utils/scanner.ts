@@ -49,9 +49,19 @@ export function scanFiles(dir: string, root?: string, excludePatterns: string[] 
   return results
 }
 
-export function buildEntriesMap(root: string, excludePatterns: string[] = []): Record<string, string[]> {
+export function buildEntriesMap(
+  root: string,
+  excludePatterns: string[] = [],
+  includePatterns: string[] = [],
+): Record<string, string[]> {
   const map: Record<string, string[]> = {}
-  const files = scanFiles(root, root, excludePatterns)
+  let files = scanFiles(root, root, excludePatterns)
+  if (includePatterns.length) {
+    files = files.filter((file) => {
+      const relPath = relative(root, file).replace(/\\/g, '/')
+      return includePatterns.some((pattern) => globToRegex(pattern).test(relPath))
+    })
+  }
 
   for (const file of files) {
     const content = readFileSync(file, 'utf-8')

@@ -36,8 +36,10 @@ const totalMissing = computed(() =>
 
 // ── Stat: unused keys ─────────────────────────────────────────────────────────
 
+const usageKnown = computed(() => Object.keys(props.entries).length > 0)
+
 const unusedKeys = computed(() =>
-  props.allKeys.filter(k => !props.entries[k]?.length)
+  usageKnown.value ? props.allKeys.filter(k => !props.entries[k]?.length) : []
 )
 
 // ── Coverage score ────────────────────────────────────────────────────────────
@@ -330,6 +332,10 @@ const rootCoverage = computed(() => {
             {{ k }}
           </span>
         </div>
+        <p v-else-if="!usageKnown" class="empty-msg">
+          <Icon name="info" :size="13" />
+          Usage map has not been built yet.
+        </p>
         <p v-else class="empty-msg">
           <Icon name="check" :size="13" />
           All keys are used in the project.

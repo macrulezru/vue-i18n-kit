@@ -68,7 +68,10 @@ function scanLocaleDir(rootDir: string, localesDir: string): NuxtLocaleFile[] {
 }
 
 /** Vite plugin that exposes lazy locale loaders to the Nuxt runtime plugin. */
-export function nuxtLocalesPlugin(locales: NuxtLocaleFile[]): {
+export function nuxtLocalesPlugin(
+  locales: NuxtLocaleFile[],
+  baseFiles: Record<string, string> = {},
+): {
   name: string
   resolveId(id: string): string | undefined
   load(id: string): string | undefined
@@ -83,10 +86,32 @@ export function nuxtLocalesPlugin(locales: NuxtLocaleFile[]): {
     },
     load(id) {
       if (id !== resolvedId) return
-      const cases = locales.map((locale) =>
-        `    case ${JSON.stringify(locale.code)}: mod = await import(${JSON.stringify(locale.file)}); break`,
-      ).join('\n')
+      const cases = locales.map((locale) => {
+        const baseFile = baseFiles[locale.code]
+        if (!baseFile) {
+          return `    case ${JSON.stringify(locale.code)}: mod = await import(${JSON.stringify(locale.file)}); break`
+        }
+        return [
+          `    case ${JSON.stringify(locale.code)}: {`,
+          `      mod = await import(${JSON.stringify(locale.file)})`,
+          `      const base = await import(${JSON.stringify(baseFile)})`,
+          `      mod = { default: mergeMessages(base.default ?? base, mod.default ?? mod) }`,
+          `      break`,
+          `    }`,
+        ].join('\n')
+      }).join('\n')
       return [
+        'function mergeMessages(base, project) {',
+        '  const result = { ...base }',
+        '  for (const [key, value] of Object.entries(project ?? {})) {',
+        '    if (value && typeof value === "object" && !Array.isArray(value) && result[key] && typeof result[key] === "object" && !Array.isArray(result[key])) {',
+        '      result[key] = mergeMessages(result[key], value)',
+        '    } else {',
+        '      result[key] = value',
+        '    }',
+        '  }',
+        '  return result',
+        '}',
         'export async function loadLocaleMessages(code) {',
         '  let mod',
         '  switch (code) {',

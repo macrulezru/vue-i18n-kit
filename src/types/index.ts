@@ -164,4 +164,10 @@ export interface I18nPluginOptions {
 
   /** Extra options passed directly to vue-i18n's createI18n */
   vueI18nOptions?: Record<string, unknown>
+
+  /**
+   * Shared dictionary merged under each locale's messages.
+   * Project keys win. Used when `i18n-kit.config.json` has `extends`.
+   */
+  baseLocales?: Record<string, LocaleMessages | (() => Promise<LocaleMessages | { default: LocaleMessages }>)>
 }

@@ -6,6 +6,7 @@ import {
 } from 'node:fs'
 import { join, resolve, relative, dirname } from 'node:path'
 import { buildEntriesMap, scanFiles } from '../../utils/scanner.js'
+import { readConfig } from '../../config/index.js'
 
 // ── Bracket/string-literal-aware matching ─────────────────────────────────────
 
@@ -303,7 +304,12 @@ function generateLocaleMap(cwd: string, locales: DiscoveredLocale[], output: str
 }
 
 function generateEntriesMap(cwd: string, output: string): void {
-  const map = buildEntriesMap(cwd)
+  const config = readConfig(cwd)
+  const exclude = [
+    ...(config?.scanner?.exclude ?? []),
+    ...(config?.ignore?.scanExclude ?? []),
+  ]
+  const map = buildEntriesMap(cwd, exclude, config?.scanner?.include ?? [])
   const outPath = resolve(cwd, output)
   writeFileSync(outPath, JSON.stringify(map, null, 2) + '\n', 'utf-8')
 }
