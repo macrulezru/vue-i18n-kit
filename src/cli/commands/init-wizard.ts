@@ -434,8 +434,9 @@ async function runWizardFlow(
   const mainAlreadySetup = mainContent.includes('createVueI18nPlugin')
   const mainHasDevPlugin = mainContent.includes('__I18N_KIT_INSPECT_COMPONENT__')
 
+  const isNuxtProject = projectConfig?.kind === 'nuxt'
   let showMainSnippet = false
-  if (!mainAlreadySetup) {
+  if (!isNuxtProject && !mainAlreadySetup) {
     const doMain = await confirm({
       message: mainEntryFile
         ? `${mainEntryLabel} does not have createVueI18nPlugin yet — show the setup snippet?`
@@ -534,7 +535,11 @@ async function runWizardFlow(
   const skippedList = skipped.length > 0 ? '\n\nSkipped (kept existing):\n' + skipped.map(f => `  –  ${f}`).join('\n') : ''
   note(writtenList + skippedList, 'Files written')
 
-  const showDevSnippet = !mainHasDevPlugin
+  const showDevSnippet = !isNuxtProject && !mainHasDevPlugin
+  if (isNuxtProject) {
+    log.info('The vue-i18n-kit/nuxt module installs i18n, SSR locale loading, and the in-context editor.')
+    log.info('Run vue-i18n-kit dev to start Nuxt together with the fullscreen translation editor.')
+  }
   if (showMainSnippet || showDevSnippet) {
     log.info(`Add to ${mainEntryLabel}:`)
     console.log()

@@ -11,7 +11,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Nuxt module `vue-i18n-kit/nuxt` — enables the in-context translation editor in `nuxt dev`. Registers `I18nInspect` and `v-i18n-inspect` on the Nuxt Vue app during SSR and on the client, and mounts the edit overlay in the browser. `vue-i18n-kit init` offers to add the module to `nuxt.config`.
+- Nuxt module `vue-i18n-kit/nuxt` — installs i18n from `i18n-kit.config.json`, waits for lazy locale files before SSR, remembers the locale in a cookie, checks translations on `nuxt build`, and enables the in-context editor in `nuxt dev`. `vue-i18n-kit dev` starts Nuxt together with the fullscreen translation editor. `vue-i18n-kit init` offers to add the module to `nuxt.config`.
+- `createVueI18nPlugin()` exposes `ready`, a promise that resolves when the startup locale has loaded.
 
 ### Fixed
 

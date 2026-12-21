@@ -37,7 +37,11 @@ function resolveAppCmd(override: string | undefined, cwd: string): string | unde
     const pkg = JSON.parse(readFileSync(pkgPath, 'utf-8')) as {
       scripts?: Record<string, string>
     }
-    if (!pkg.scripts?.dev) return undefined
+    if (!pkg.scripts?.dev) {
+      const nuxtConfig = ['nuxt.config.ts', 'nuxt.config.js', 'nuxt.config.mts', 'nuxt.config.mjs']
+        .some((name) => existsSync(join(cwd, name)))
+      return nuxtConfig ? 'npx nuxt dev' : undefined
+    }
 
     const pm = detectPackageManager(cwd)
     return pm === 'yarn' ? 'yarn dev' : `${pm} run dev`

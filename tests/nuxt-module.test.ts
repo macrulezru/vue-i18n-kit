@@ -2,17 +2,20 @@ import { describe, it, expect } from 'vitest'
 import { mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import vueI18nKitNuxtModule from '../src/nuxt/module'
-import { updateNuxtModule } from '../src/cli/commands/auto-config'
+import { discoverNuxtLocales, nuxtLocalesPlugin } from '../src/nuxt/discover'
+import { findProjectConfig, updateNuxtModule } from '../src/cli/commands/auto-config'
 
 const TMP = join(import.meta.dirname, '__nuxt-module-tmp__')
 
-function fakeNuxt(dev: boolean) {
+function fakeNuxt(dev: boolean, rootDir = TMP) {
   const hooks: Array<(config: { plugins?: unknown[] }) => void> = []
   const nuxt = {
     options: {
       dev,
+      rootDir,
       plugins: [] as Array<string | { src: string; mode?: 'all' | 'client' | 'server' }>,
       build: {} as { transpile?: string[] },
+      runtimeConfig: { public: {} as Record<string, unknown> },
     },
     hook(_name: 'vite:extendConfig', fn: (config: { plugins?: unknown[] }) => void) {
       hooks.push(fn)
@@ -21,35 +24,92 @@ function fakeNuxt(dev: boolean) {
   return { nuxt, hooks }
 }
 
+function writeLocaleProject(): void {
+  mkdirSync(join(TMP, 'locales'), { recursive: true })
+  writeFileSync(join(TMP, 'locales', 'en.json'), '{"hello":"Hello"}\n')
+  writeFileSync(join(TMP, 'locales', 'ru.json'), '{"hello":"Привет"}\n')
+  writeFileSync(join(TMP, 'i18n-kit.config.json'), JSON.stringify({
+    localesDir: 'locales',
+    locales: [
+      { code: 'en', path: 'locales/en.json', meta: { display: 'English' } },
+      { code: 'ru', path: 'locales/ru.json', meta: { display: 'Русский' } },
+    ],
+  }))
+}
+
 describe('vue-i18n-kit/nuxt', () => {
-  it('registers the inspect plugin and dev Vite plugin in development', async () => {
+  it('installs i18n, the check plugin, and the editor in development', async () => {
+    writeLocaleProject()
     const { nuxt, hooks } = fakeNuxt(true)
     await vueI18nKitNuxtModule({}, nuxt)
 
-    expect(nuxt.options.plugins).toHaveLength(1)
-    const plugin = nuxt.options.plugins[0]
-    expect(typeof plugin === 'object' && plugin.mode).toBe('all')
-    expect(typeof plugin === 'object' && plugin.src).toMatch(/inspect-plugin\.(ts|mjs|js)$/)
-    expect(nuxt.options.build.transpile).toContain('vue-i18n-kit')
+    const sources = nuxt.options.plugins.map((plugin) => typeof plugin === 'string' ? plugin : plugin.src)
+    expect(sources.some((src) => src.includes('i18n-plugin'))).toBe(true)
+    expect(sources.some((src) => src.includes('inspect-plugin'))).toBe(true)
+    expect(nuxt.options.runtimeConfig.public.i18nKit).toMatchObject({
+      defaultLocale: 'en',
+      persistLocale: true,
+    })
 
     const config: { plugins?: unknown[] } = { plugins: [] }
     hooks[0](config)
-    expect(config.plugins).toHaveLength(1)
-    expect((config.plugins?.[0] as { name: string }).name).toBe('vue-i18n-kit:dev')
+    const names = (config.plugins ?? []).map((plugin) => (plugin as { name: string }).name)
+    expect(names).toContain('vue-i18n-kit:nuxt-locales')
+    expect(names).toContain('vue-i18n-kit:check')
+    expect(names).toContain('vue-i18n-kit:dev')
+    rmSync(TMP, { recursive: true, force: true })
   })
 
-  it('does nothing in production', async () => {
+  it('keeps i18n and the check plugin in production, without the editor', async () => {
+    writeLocaleProject()
     const { nuxt, hooks } = fakeNuxt(false)
     await vueI18nKitNuxtModule({}, nuxt)
-    expect(nuxt.options.plugins).toHaveLength(0)
-    expect(hooks).toHaveLength(0)
+
+    const sources = nuxt.options.plugins.map((plugin) => typeof plugin === 'string' ? plugin : plugin.src)
+    expect(sources.some((src) => src.includes('i18n-plugin'))).toBe(true)
+    expect(sources.some((src) => src.includes('inspect-plugin'))).toBe(false)
+
+    const config: { plugins?: unknown[] } = { plugins: [] }
+    hooks[0](config)
+    const names = (config.plugins ?? []).map((plugin) => (plugin as { name: string }).name)
+    expect(names).toContain('vue-i18n-kit:check')
+    expect(names).not.toContain('vue-i18n-kit:dev')
+    rmSync(TMP, { recursive: true, force: true })
   })
 
-  it('respects devEditor: false', async () => {
+  it('respects autoInstall: false and devEditor: false', async () => {
+    writeLocaleProject()
     const { nuxt, hooks } = fakeNuxt(true)
-    await vueI18nKitNuxtModule({ devEditor: false }, nuxt)
+    await vueI18nKitNuxtModule({ autoInstall: false, devEditor: false }, nuxt)
     expect(nuxt.options.plugins).toHaveLength(0)
-    expect(hooks).toHaveLength(0)
+    const config: { plugins?: unknown[] } = { plugins: [] }
+    hooks[0](config)
+    const names = (config.plugins ?? []).map((plugin) => (plugin as { name: string }).name)
+    expect(names).toEqual(['vue-i18n-kit:check'])
+    rmSync(TMP, { recursive: true, force: true })
+  })
+})
+
+describe('discoverNuxtLocales', () => {
+  it('reads locale files from i18n-kit.config.json', () => {
+    writeLocaleProject()
+    const discovered = discoverNuxtLocales(TMP)
+    expect(discovered.localesDir).toBe('locales')
+    expect(discovered.defaultLocale).toBe('en')
+    expect(discovered.locales.map((locale) => locale.code)).toEqual(['en', 'ru'])
+    const code = nuxtLocalesPlugin(discovered.locales).load('\0virtual:vue-i18n-kit/locales')
+    expect(code).toContain('locales/en.json')
+    rmSync(TMP, { recursive: true, force: true })
+  })
+})
+
+describe('findProjectConfig', () => {
+  it('prefers nuxt.config when a vite config is also present', () => {
+    mkdirSync(TMP, { recursive: true })
+    writeFileSync(join(TMP, 'vite.config.ts'), 'export default {}\n')
+    writeFileSync(join(TMP, 'nuxt.config.ts'), 'export default {}\n')
+    expect(findProjectConfig(TMP)?.kind).toBe('nuxt')
+    rmSync(TMP, { recursive: true, force: true })
   })
 })
 

@@ -126,6 +126,12 @@ export interface I18nService<TMeta extends Record<string, unknown> = Record<stri
  */
 export type I18nPlugin<TMeta extends Record<string, unknown> = Record<string, unknown>> = Plugin & {
   readonly service: I18nService<TMeta>
+  /**
+   * Resolves when the startup locale (and a lazy fallback locale, if any)
+   * has finished loading. Await this in an async Nuxt plugin so SSR HTML
+   * already contains translated strings.
+   */
+  readonly ready: Promise<void>
 }
 
 export interface I18nPluginOptions {

@@ -51,6 +51,24 @@ describe('createVueI18nPlugin — installation', () => {
     expect(state.isLoading.value).toBe(true)
   })
 
+  it('ready resolves after a lazy startup locale has loaded', async () => {
+    const lazyOptions = {
+      ...defaultOptions,
+      defaultLocale: 'ru',
+      locales: {
+        ru: () => Promise.resolve(ruMessages),
+        en: defaultOptions.locales.en,
+      },
+    }
+    const app = createApp({ render: () => h('div') })
+    const plugin = createVueI18nPlugin(lazyOptions)
+    app.use(plugin)
+    await plugin.ready
+    const state = getState(app)
+    expect(state.loadedLocales.has('ru')).toBe(true)
+    expect(state.i18n.global.locale.value).toBe('ru')
+  })
+
   it('throws if getState called on app without plugin installed', () => {
     const app = createApp({ render: () => h('div') })
     expect(() => getState(app)).toThrow('[vue-i18n-kit]')

@@ -320,13 +320,15 @@ const NUXT_CONFIG_NAMES = [
 ]
 
 export function findProjectConfig(cwd: string): { path: string; kind: ConfigKind } | null {
-  for (const name of VITE_CONFIG_NAMES) {
-    const p = join(cwd, name)
-    if (existsSync(p)) return { path: p, kind: 'vite' }
-  }
+  // Nuxt projects can also contain a vite.config file. The Nuxt config wins,
+  // otherwise init would wire the Vue editor plugin instead of the Nuxt module.
   for (const name of NUXT_CONFIG_NAMES) {
     const p = join(cwd, name)
     if (existsSync(p)) return { path: p, kind: 'nuxt' }
+  }
+  for (const name of VITE_CONFIG_NAMES) {
+    const p = join(cwd, name)
+    if (existsSync(p)) return { path: p, kind: 'vite' }
   }
   return null
 }

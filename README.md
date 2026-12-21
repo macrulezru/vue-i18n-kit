@@ -221,19 +221,20 @@ export default defineConfig({
 
 ### Nuxt
 
-Add the module in `nuxt.config`. During `nuxt dev` it wraps translated strings, registers the inspect component on the server and the client, and mounts the edit overlay in the browser. Production builds leave the editor out.
+Add the module in `nuxt.config`. It reads `i18n-kit.config.json`, installs the plugin, waits for the startup locale during SSR, and stores the selected locale in a cookie. During `nuxt dev` it also wraps translated strings and mounts the edit overlay. Production builds leave the editor out and still check locale files.
 
 ```ts
 // nuxt.config.ts
 export default defineNuxtConfig({
   modules: ['vue-i18n-kit/nuxt'],
-  i18nKit: {
-    uiUrl: 'http://localhost:4173',
-  },
 })
 ```
 
-Start the editor UI with `vue-i18n-kit ui` (or `vue-i18n-kit dev`) and open the Nuxt app. Hover a translated string and click the pencil to edit it.
+```bash
+vue-i18n-kit dev
+```
+
+That command starts Nuxt and the fullscreen translation editor together. Hover a translated string and click the pencil to edit it. Set `i18nKit.autoInstall` to `false` if the app already calls `createVueI18nPlugin` in its own Nuxt plugin, and await `plugin.ready` there so SSR waits for lazy locale files.
 
 ---
 

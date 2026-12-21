@@ -135,6 +135,10 @@ export function createVueI18nPlugin<
 
   let installedState: I18nKitState | null = null
   let availableLocalesComputed: ComputedRef<LocaleInfo<TMeta>[]> | null = null
+  let resolveReady: () => void = () => {}
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
 
   const service: I18nService<TMeta> = {
     get locale() {
@@ -172,6 +176,7 @@ export function createVueI18nPlugin<
 
   return {
     service,
+    ready,
     install(app: App): void {
       const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY
 
@@ -221,14 +226,42 @@ export function createVueI18nPlugin<
       app.provide(I18N_KIT_KEY, state)
       app.use(i18n)
 
-      // Async bootstrap: load the initial locale if it's a lazy function or has namespaces
+      // Async bootstrap: load the initial locale if it's a lazy function or has namespaces.
+      // `ready` lets an async Nuxt plugin wait, so SSR does not render raw keys.
       const hasNamespaces = !!extractNamespaces(initialEntry ?? {})
-      if (typeof initialMessages_ === 'function' || (!initialMessages_ && hasNamespaces)) {
+      const needsLocaleLoad = typeof initialMessages_ === 'function' || (!initialMessages_ && hasNamespaces)
+      const fallbackIsLazy = !!fallbackLocale
+        && fallbackLocale !== requestedLocale
+        && typeof extractMessages(options.locales[fallbackLocale] ?? {}) === 'function'
+
+      if (needsLocaleLoad || fallbackIsLazy) {
         isLoading.value = true
-        setLocale(state, requestedLocale)
-          .catch(() => { /* loading failed — isLoading cleared in finally */ })
-          .finally(() => { isLoading.value = false })
+        const boot = needsLocaleLoad
+          ? setLocale(state, requestedLocale)
+          : Promise.resolve()
+        boot
+          .then(() => loadFallbackMessages(state))
+          .catch(() => { /* loading failed — ready still resolves so SSR can render */ })
+          .finally(() => {
+            isLoading.value = false
+            resolveReady()
+          })
+      } else {
+        resolveReady()
       }
     },
   }
+}
+
+/** Loads fallback messages without changing the active locale. */
+async function loadFallbackMessages(state: I18nKitState): Promise<void> {
+  const fallback = state.options.fallbackLocale
+  if (!fallback || state.loadedLocales.has(fallback)) return
+  const entry = state.options.locales[fallback]
+  if (!entry) return
+  const messageSource = extractMessages(entry)
+  if (!messageSource) return
+  const messages = await loadLocale(messageSource)
+  state.i18n.global.setLocaleMessage(fallback, messages)
+  state.loadedLocales.add(fallback)
 }
