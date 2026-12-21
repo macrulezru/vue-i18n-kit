@@ -1,9 +1,10 @@
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import type { App, Ref, ComputedRef } from 'vue'
 import { createI18nInstance } from './createI18n'
 import { I18N_KIT_KEY } from './state'
 import type { I18nKitState } from './state'
 import { loadLocale } from './utils/loadLocale'
+import { mergeMessages } from './utils/mergeMessages'
 import { loadPersistedLocale, saveLocale } from './utils/persistLocale'
 import { extractMessages, extractMeta, extractNamespaces, extractEagerNamespaces } from './utils/localeEntry'
 import type { I18nPluginOptions, LocaleMessages, I18nPlugin, I18nService, LocaleInfo } from './types'
@@ -35,7 +36,10 @@ export async function loadOneNamespace(
 
   // Merge namespace keys under the locale's existing messages
   const existing = (state.i18n.global.getLocaleMessage(lang) as Record<string, unknown>) ?? {}
-  state.i18n.global.setLocaleMessage(lang, { ...existing, ...nsMessages })
+  state.i18n.global.setLocaleMessage(
+    lang,
+    mergeMessages(existing, nsMessages as Record<string, unknown>) as typeof existing,
+  )
 
   nsMap.add(ns)
   state.loadedNamespaces.set(lang, nsMap)
@@ -67,7 +71,7 @@ export async function setLocale(state: I18nKitState, lang: string): Promise<void
     // Load monolithic messages if present and not yet loaded
     if (messageSource && !loadedLocales.has(lang)) {
       const messages = await loadLocale(messageSource)
-      i18n.global.setLocaleMessage(lang, messages)
+      i18n.global.setLocaleMessage(lang, await withBaseMessages(options, lang, messages))
       loadedLocales.add(lang)
     }
 
@@ -135,6 +139,10 @@ export function createVueI18nPlugin<
 
   let installedState: I18nKitState | null = null
   let availableLocalesComputed: ComputedRef<LocaleInfo<TMeta>[]> | null = null
+  let resolveReady: () => void = () => {}
+  const ready = new Promise<void>((resolve) => {
+    resolveReady = resolve
+  })
 
   const service: I18nService<TMeta> = {
     get locale() {
@@ -172,6 +180,7 @@ export function createVueI18nPlugin<
 
   return {
     service,
+    ready,
     install(app: App): void {
       const storageKey = options.storageKey ?? DEFAULT_STORAGE_KEY
 
@@ -189,7 +198,7 @@ export function createVueI18nPlugin<
       const initialEntry = options.locales[requestedLocale]
       const initialMessages_ = initialEntry ? extractMessages(initialEntry) : undefined
       if (initialMessages_ && typeof initialMessages_ !== 'function') {
-        initialMessages[requestedLocale] = initialMessages_ as LocaleMessages
+        initialMessages[requestedLocale] = mergeBaseSync(options, requestedLocale, initialMessages_ as LocaleMessages)
         loadedLocales.add(requestedLocale)
       }
 
@@ -199,7 +208,7 @@ export function createVueI18nPlugin<
         const fallbackEntry = options.locales[fallbackLocale]
         const fallbackMessages_ = fallbackEntry ? extractMessages(fallbackEntry) : undefined
         if (fallbackMessages_ && typeof fallbackMessages_ !== 'function') {
-          initialMessages[fallbackLocale] = fallbackMessages_ as LocaleMessages
+          initialMessages[fallbackLocale] = mergeBaseSync(options, fallbackLocale, fallbackMessages_ as LocaleMessages)
           loadedLocales.add(fallbackLocale)
         }
       }
@@ -221,14 +230,77 @@ export function createVueI18nPlugin<
       app.provide(I18N_KIT_KEY, state)
       app.use(i18n)
 
-      // Async bootstrap: load the initial locale if it's a lazy function or has namespaces
+      const applyDocumentLocale = () => {
+        if (typeof document === 'undefined') return
+        const localeRef = i18n.global.locale as { value?: string } | string
+        const code = typeof localeRef === 'string' ? localeRef : String(localeRef.value ?? '')
+        const meta = extractMeta(options.locales[code] ?? {}) as { direction?: 'ltr' | 'rtl' } | undefined
+        document.documentElement.lang = code
+        if (meta?.direction) document.documentElement.dir = meta.direction
+      }
+      applyDocumentLocale()
+      watch(() => {
+        const localeRef = i18n.global.locale as { value?: string } | string
+        return typeof localeRef === 'string' ? localeRef : localeRef.value
+      }, applyDocumentLocale)
+
+      // Async bootstrap: load the initial locale if it's a lazy function or has namespaces.
+      // `ready` lets an async Nuxt plugin wait, so SSR does not render raw keys.
       const hasNamespaces = !!extractNamespaces(initialEntry ?? {})
-      if (typeof initialMessages_ === 'function' || (!initialMessages_ && hasNamespaces)) {
+      const needsLocaleLoad = typeof initialMessages_ === 'function' || (!initialMessages_ && hasNamespaces)
+      const fallbackIsLazy = !!fallbackLocale
+        && fallbackLocale !== requestedLocale
+        && typeof extractMessages(options.locales[fallbackLocale] ?? {}) === 'function'
+
+      if (needsLocaleLoad || fallbackIsLazy) {
         isLoading.value = true
-        setLocale(state, requestedLocale)
-          .catch(() => { /* loading failed — isLoading cleared in finally */ })
-          .finally(() => { isLoading.value = false })
+        const boot = needsLocaleLoad
+          ? setLocale(state, requestedLocale)
+          : Promise.resolve()
+        boot
+          .then(() => loadFallbackMessages(state))
+          .catch(() => { /* loading failed — ready still resolves so SSR can render */ })
+          .finally(() => {
+            isLoading.value = false
+            resolveReady()
+          })
+      } else {
+        resolveReady()
       }
     },
   }
+}
+
+/** Loads fallback messages without changing the active locale. */
+async function loadFallbackMessages(state: I18nKitState): Promise<void> {
+  const fallback = state.options.fallbackLocale
+  if (!fallback || state.loadedLocales.has(fallback)) return
+  const entry = state.options.locales[fallback]
+  if (!entry) return
+  const messageSource = extractMessages(entry)
+  if (!messageSource) return
+  const messages = await loadLocale(messageSource)
+  state.i18n.global.setLocaleMessage(fallback, await withBaseMessages(state.options, fallback, messages))
+  state.loadedLocales.add(fallback)
+}
+
+async function withBaseMessages(
+  options: I18nPluginOptions,
+  lang: string,
+  messages: LocaleMessages,
+): Promise<LocaleMessages> {
+  const baseSource = options.baseLocales?.[lang]
+  if (!baseSource) return messages
+  const base = await loadLocale(baseSource)
+  return mergeMessages(base as Record<string, unknown>, messages as Record<string, unknown>) as LocaleMessages
+}
+
+function mergeBaseSync(
+  options: I18nPluginOptions,
+  lang: string,
+  messages: LocaleMessages,
+): LocaleMessages {
+  const baseSource = options.baseLocales?.[lang]
+  if (!baseSource || typeof baseSource === 'function') return messages
+  return mergeMessages(baseSource as Record<string, unknown>, messages as Record<string, unknown>) as LocaleMessages
 }

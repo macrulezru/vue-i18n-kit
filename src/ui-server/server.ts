@@ -1,10 +1,19 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { existsSync, readFileSync, writeFileSync, mkdirSync, statSync, watch as fsWatch } from 'node:fs'
+import { buildEntriesMap } from '../utils/scanner.js'
 import { join, extname, dirname, resolve } from 'node:path'
 import { execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readLocalesForServer, readConfig, writeConfig, readBaseLocales, getLockedKeys } from '../config/index.js'
 import type { I18nKitRules, I18nKitIgnore } from '../config/index.js'
+import {
+  deepMergeBase,
+  flattenLocale,
+  inheritedKeys,
+  localeRevision,
+  setLocaleValue,
+  stripInheritedKeys,
+} from './localeEdit.js'
 
 export interface UiServerOptions {
   cwd?: string
@@ -157,24 +166,30 @@ export function startUiServer(options: UiServerOptions = {}): void {
 
   // Load rules, ignore, lockedKeys from config
   const kitConfig = readConfig(cwd)
+  try {
+    const scanExclude = [
+      ...(kitConfig?.scanner?.exclude ?? []),
+      ...(kitConfig?.ignore?.scanExclude ?? []),
+    ]
+    mkdirSync(dirname(entriesPath), { recursive: true })
+    const scanned = buildEntriesMap(cwd, scanExclude, kitConfig?.scanner?.include ?? [])
+    const scannedEmpty = Object.keys(scanned).length === 0
+    const previous = existsSync(entriesPath) ? readFileSync(entriesPath, 'utf-8') : ''
+    let previousCount = 0
+    try { previousCount = Object.keys(JSON.parse(previous) as object).length } catch { previousCount = 0 }
+    if (scannedEmpty && previousCount > 0) {
+      console.warn('[vue-i18n-kit] Usage scan found no keys; keeping the existing usage map.')
+    } else {
+      writeFileSync(entriesPath, JSON.stringify(scanned, null, 2) + '\n')
+    }
+  } catch (error) {
+    console.warn('[vue-i18n-kit] Could not refresh the usage map:', error)
+  }
   const configRules: I18nKitRules = kitConfig?.rules ?? {}
   const configIgnore: I18nKitIgnore = kitConfig?.ignore ?? {}
   const lockedKeys: string[] = kitConfig ? getLockedKeys(cwd, kitConfig) : []
   const staleTracking: boolean = kitConfig?.staleTracking ?? false
   const referenceLocaleCode: string = locales[0]?.code ?? ''
-
-  function deepMergeBase(base: Record<string, unknown>, project: Record<string, unknown>): Record<string, unknown> {
-    const result: Record<string, unknown> = { ...base }
-    for (const [k, v] of Object.entries(project)) {
-      if (v !== null && typeof v === 'object' && !Array.isArray(v) &&
-          result[k] !== null && typeof result[k] === 'object') {
-        result[k] = deepMergeBase(result[k] as Record<string, unknown>, v as Record<string, unknown>)
-      } else {
-        result[k] = v
-      }
-    }
-    return result
-  }
 
   if (!existsSync(publicDir)) {
     console.error('\n[vue-i18n-kit] UI assets not found.\n')
@@ -274,6 +289,14 @@ export function startUiServer(options: UiServerOptions = {}): void {
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const urlPath = (req.url ?? '/').split('?')[0]
 
+    const origin = req.headers.origin
+    const localOrigin = !origin || /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(String(origin))
+    if (!localOrigin && req.method !== 'GET' && req.method !== 'HEAD') {
+      res.writeHead(403, { 'Content-Type': 'text/plain' })
+      res.end('Locale editor accepts writes only from localhost')
+      return
+    }
+
     if (req.method === 'OPTIONS') {
       res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE', 'Access-Control-Allow-Headers': 'Content-Type' })
       res.end(); return
@@ -345,6 +368,47 @@ export function startUiServer(options: UiServerOptions = {}): void {
       return
     }
 
+    // ── Save one translation key ──────────────────────────────────────────────
+    const valueMatch = urlPath.match(/^\/api\/locale\/([^/]+)\/value$/)
+    if (valueMatch && req.method === 'PUT') {
+      const code = decodeURIComponent(valueMatch[1])
+      const locale = locales.find(l => l.code === code)
+      if (!locale) { json(res, { error: `Locale "${code}" not found` }, 404); return }
+      try {
+        const body = JSON.parse(await readBody(req)) as { key?: string; value?: string; revision?: string }
+        if (!body.key || typeof body.value !== 'string') {
+          json(res, { error: 'key and value are required' }, 400)
+          return
+        }
+        const currentRevision = localeRevision(locale.path)
+        if (body.revision && body.revision !== currentRevision) {
+          json(res, { error: 'Locale file changed since it was loaded', revision: currentRevision }, 409)
+          return
+        }
+        const projectData = existsSync(locale.path) ? readLocaleFile(locale.path) : {}
+        const base = baseLocales[code]
+        const effective = base ? deepMergeBase(base, projectData) : projectData
+        const currentValue = flattenLocale(effective)[body.key]
+        if (matchesLockedKey(body.key, lockedKeys) && body.value !== currentValue) {
+          res.writeHead(403, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' })
+          res.end(`Key "${body.key}" is locked by base dictionary`)
+          return
+        }
+        setLocaleValue(projectData, body.key, body.value)
+        writeLocaleFile(locale.path, projectData)
+        if (staleTracking && code === referenceLocaleCode) {
+          const notes = readNotes()
+          notes[`_hash.${body.key}`] = hashValue(body.value)
+          writeNotes(notes)
+        }
+        broadcast({ type: 'locale-changed', code })
+        json(res, { ok: true, revision: localeRevision(locale.path) })
+      } catch {
+        res.writeHead(500).end('Failed to save translation')
+      }
+      return
+    }
+
     // ── Locale read/write ─────────────────────────────────────────────────────
     if (urlPath.startsWith('/api/locale/')) {
       const code = urlPath.slice('/api/locale/'.length)
@@ -353,11 +417,12 @@ export function startUiServer(options: UiServerOptions = {}): void {
       if (req.method === 'PUT') {
         try {
           const incoming = JSON.parse(await readBody(req)) as Record<string, unknown>
+          const projectData = existsSync(locale.path) ? readLocaleFile(locale.path) : {}
+          const base = baseLocales[code]
+          const effective = base ? deepMergeBase(base, projectData) : projectData
           if (lockedKeys.length) {
-            const existingFlat = existsSync(locale.path)
-              ? flattenKeys(JSON.parse(readFileSync(locale.path, 'utf-8')) as Record<string, unknown>)
-              : {}
-            const incomingFlat = flattenKeys(incoming)
+            const existingFlat = flattenLocale(effective)
+            const incomingFlat = flattenLocale(incoming)
             for (const key of Object.keys(incomingFlat)) {
               if (matchesLockedKey(key, lockedKeys) && incomingFlat[key] !== existingFlat[key]) {
                 res.writeHead(403, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' })
@@ -366,11 +431,12 @@ export function startUiServer(options: UiServerOptions = {}): void {
               }
             }
           }
-          writeLocaleFile(locale.path, incoming)
+          const toWrite = base ? stripInheritedKeys(incoming, base, projectData) : incoming
+          writeLocaleFile(locale.path, toWrite)
 
           // Stale tracking: when reference locale is saved, update key hashes
           if (staleTracking && code === referenceLocaleCode) {
-            const flat = flattenKeys(incoming)
+            const flat = flattenKeys(toWrite)
             const notes = readNotes()
             for (const [key, value] of Object.entries(flat)) {
               notes[`_hash.${key}`] = hashValue(value)
@@ -390,6 +456,15 @@ export function startUiServer(options: UiServerOptions = {}): void {
           ? JSON.parse(readFileSync(locale.path, 'utf-8')) as Record<string, unknown>
           : {}
         const base = baseLocales[code]
+        const source = new URL(req.url ?? '/', 'http://localhost').searchParams.get('source')
+        if (source === 'project') {
+          json(res, {
+            messages: projectData,
+            inherited: base ? inheritedKeys(base, projectData) : [],
+            revision: localeRevision(locale.path),
+          })
+          return
+        }
         const merged = base ? deepMergeBase(base, projectData) : projectData
         json(res, merged)
       }
@@ -817,7 +892,7 @@ export function startUiServer(options: UiServerOptions = {}): void {
     serveFile(res, join(publicDir, 'index.html'))
   })
 
-  server.listen(port, () => {
+  server.listen(port, '127.0.0.1', () => {
     console.log(`\n  vue-i18n-kit — Locale Editor\n`)
     console.log(`  ➜  http://localhost:${port}/\n`)
   })

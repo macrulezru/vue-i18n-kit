@@ -7,7 +7,28 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [0.5.0] — 2026-12-22
+
+### Added
+
+- Nuxt module `vue-i18n-kit/nuxt` — installs i18n from `i18n-kit.config.json`, waits for lazy locale files before SSR, remembers the locale in a cookie, checks translations on `nuxt build`, and enables the in-context editor in `nuxt dev`. `vue-i18n-kit dev` starts Nuxt together with the fullscreen translation editor. `vue-i18n-kit init` offers to add the module to `nuxt.config`.
+- `createVueI18nPlugin()` exposes `ready`, a promise that resolves when the startup locale has loaded.
+- Editor filters for empty values, validation warnings, and strings that match the reference locale. A locale selector limits those filters.
+- Plural-form fields in the key detail row. Inherited base keys are marked in the table.
+- `vue-i18n-kit check` and the Vite check plugin report placeholder, HTML, ICU, and length rule warnings.
+- `tm()` warns in development when a key is missing. `meta.direction` sets `dir` on the document. `vue-i18n-kit types` augments `Register` for `useT()`.
+- Nuxt registers `vueI18nNamespacePlugin` when `locales/split` or `src/locales/split` exists.
+- The in-context editor marks `placeholder`, `title`, `aria-label`, and `v-html` translations. HTML comments are left alone.
+
+### Fixed
+
+- Dev overlay bootstrap no longer touches `window` or `document` during SSR, so the overlay virtual module can be imported by Nuxt.
+- Saving a translation writes one key. A whole-file save no longer copies unchanged `extends` keys into the project locale file, and a locked inherited key no longer blocks an unrelated save.
+- `extends` is merged under project messages in the Vue plugin, the Vite check plugin, the Nuxt locale loader, and `vue-i18n-kit check`.
+- The UI server rebuilds `locales.entries.json` on start and listens on `127.0.0.1`. An empty usage map is shown as "not built" instead of marking every key unused.
+- The scanner reads `scanner.include`, `scanner.exclude`, and `ignore.scanExclude`.
+- Escape closes the editor dialogs. Namespace messages merge deeply.
+- The demo German locale includes the keys used by the stats page and footer. The footer version comes from the package.
 
 ---
 

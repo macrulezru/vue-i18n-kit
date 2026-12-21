@@ -66,6 +66,27 @@ export async function fetchRawLocale(code: string): Promise<Record<string, unkno
   return fetch(`/api/locale/${code}`).then(r => r.json())
 }
 
+export async function saveLocaleValue(
+  code: string,
+  key: string,
+  value: string,
+  revision?: string,
+): Promise<{ revision: string }> {
+  const res = await fetch(`/api/locale/${encodeURIComponent(code)}/value`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key, value, revision }),
+  })
+  if (res.status === 409) {
+    throw new Error('Locale file changed since it was loaded')
+  }
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(text || `Failed to save "${key}"`)
+  }
+  return res.json() as Promise<{ revision: string }>
+}
+
 export async function fetchEntries(): Promise<LocaleEntries> {
   const res = await fetch('/api/entries')
   return res.ok ? res.json() : {}

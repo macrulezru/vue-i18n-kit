@@ -13,6 +13,7 @@ import { runSplit } from './commands/split.js'
 import { runMergeNs } from './commands/merge-ns.js'
 import { runDev } from './commands/dev.js'
 import { startUiServer } from '../ui-server/server.js'
+import { readConfig } from '../config/index.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -43,6 +44,12 @@ function str(v: string | boolean | undefined, fallback: string): string {
   return typeof v === 'string' ? v : fallback
 }
 
+/** Locale directory from `--dir`, otherwise `i18n-kit.config.json`, otherwise `src/locales`. */
+function localesDir(flag: string | boolean | undefined): string {
+  if (typeof flag === 'string') return flag
+  return readConfig(process.cwd())?.localesDir ?? 'src/locales'
+}
+
 switch (command) {
   case 'init': {
     runInitWizard(process.cwd()).catch((err: unknown) => {
@@ -60,7 +67,7 @@ switch (command) {
     }
     const flags = parseFlags(rest)
     runAdd(locale, {
-      dir: str(flags['dir'], 'src/locales'),
+      dir: localesDir(flags['dir']),
       from: typeof flags['from'] === 'string' ? flags['from'] : undefined,
       empty: flags['empty'] === true,
     })
@@ -70,7 +77,7 @@ switch (command) {
   case 'check': {
     const flags = parseFlags(rest)
     runCheck({
-      dir: str(flags['dir'], 'src/locales'),
+      dir: localesDir(flags['dir']),
       defaultLocale: typeof flags['default'] === 'string' ? flags['default'] : undefined,
       fail: flags['fail'] === true,
     })
@@ -86,7 +93,7 @@ switch (command) {
     const flags = parseFlags(rest)
     runMerge({
       source,
-      dir: str(flags['dir'], 'src/locales'),
+      dir: localesDir(flags['dir']),
       locale: typeof flags['locale'] === 'string' ? flags['locale'] : undefined,
       overwrite: flags['overwrite'] === true,
       dry: flags['dry'] === true,
@@ -99,7 +106,7 @@ switch (command) {
     const flags = parseFlags(rest)
     const ignoreFlag = typeof flags['ignore'] === 'string' ? flags['ignore'].split(',').map(s => s.trim()) : undefined
     runPrune({
-      dir: str(flags['dir'], 'src/locales'),
+      dir: localesDir(flags['dir']),
       cwd: process.cwd(),
       dry: flags['dry'] === true,
       yes: flags['yes'] === true,

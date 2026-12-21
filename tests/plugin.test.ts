@@ -51,6 +51,24 @@ describe('createVueI18nPlugin — installation', () => {
     expect(state.isLoading.value).toBe(true)
   })
 
+  it('ready resolves after a lazy startup locale has loaded', async () => {
+    const lazyOptions = {
+      ...defaultOptions,
+      defaultLocale: 'ru',
+      locales: {
+        ru: () => Promise.resolve(ruMessages),
+        en: defaultOptions.locales.en,
+      },
+    }
+    const app = createApp({ render: () => h('div') })
+    const plugin = createVueI18nPlugin(lazyOptions)
+    app.use(plugin)
+    await plugin.ready
+    const state = getState(app)
+    expect(state.loadedLocales.has('ru')).toBe(true)
+    expect(state.i18n.global.locale.value).toBe('ru')
+  })
+
   it('throws if getState called on app without plugin installed', () => {
     const app = createApp({ render: () => h('div') })
     expect(() => getState(app)).toThrow('[vue-i18n-kit]')
@@ -217,5 +235,21 @@ describe('createVueI18nPlugin — persistLocale', () => {
 
     const state = getState(app)
     expect(state.i18n.global.locale.value).toBe('en')
+  })
+})
+
+describe('createVueI18nPlugin — base locales', () => {
+  it('merges base messages under project messages', () => {
+    const app = createApp({ render: () => h('div') })
+    app.use(createVueI18nPlugin({
+      defaultLocale: 'en',
+      locales: { en: { home: { title: 'Project' } } },
+      baseLocales: { en: { home: { title: 'Base', subtitle: 'Shared' }, brand: 'Acme' } },
+    }))
+    const messages = getState(app).i18n.global.getLocaleMessage('en')
+    expect(messages).toEqual({
+      home: { title: 'Project', subtitle: 'Shared' },
+      brand: 'Acme',
+    })
   })
 })

@@ -39,6 +39,7 @@ function injectCss(): Plugin {
 
       const snippet =
         `;(function(){` +
+        `if(typeof document==='undefined')return;` +
         `var s=document.createElement('style');` +
         `s.setAttribute('data-vue-i18n-kit','');` +
         `s.textContent=${JSON.stringify(css)};` +

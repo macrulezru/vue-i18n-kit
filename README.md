@@ -23,22 +23,22 @@ A reusable Vue 3 localization plugin that wraps [`vue-i18n`](https://vue-i18n.in
 - **Vite check plugin** — checks all locale files for missing or extra keys at build time (import from `vue-i18n-kit/vite`)
 - **Vite inline plugin** — `vueI18nInlinePlugin` bakes all locale JSON into the bundle as a static virtual module — zero HTTP requests at runtime
 - **Vite namespace plugin** — `vueI18nNamespacePlugin` scans split locale directories and generates a virtual module with per-namespace dynamic imports
-- **In-context translation editor** — `vueI18nDevPlugin` overlays a pencil icon on every translated string during development; click to edit inline
+- **In-context translation editor** — `vueI18nDevPlugin` overlays a pencil on translated text during development, including `placeholder`, `title`, `aria-label`, and `v-html`. Nuxt enables the same editor with `vue-i18n-kit/nuxt`. Dynamic keys stay on `v-i18n-inspect`
 - **CLI** — `vue-i18n-kit init / add / check / merge / prune` scaffolds, audits, and cleans locale files from the terminal
 - **Dictionary merge** — `vue-i18n-kit merge` deep-merges a shared/corporate base dictionary into project locale files
 - **Dead key pruning** — `vue-i18n-kit prune` removes keys not referenced anywhere in the source code
-- **Base dictionary (extends)** — `extends` field in `i18n-kit.config.json` loads a shared locale directory and merges it under project keys
+- **Base dictionary (extends)** — `extends` in `i18n-kit.config.json` merges a shared locale directory under project keys at runtime. The editor shows inherited values and writes only the keys you change
 - **Locked keys** — declare immutable keys in the base config; editor shows them read-only, server rejects edits with 403, CLI tools never touch them
-- **Validation rules** — configure `rules` in `i18n-kit.config.json` to tune length thresholds, placeholder patterns, HTML/ICU warnings per project
+- **Validation rules** — `rules` in `i18n-kit.config.json` tune length, placeholder, HTML, and ICU warnings in the editor, `vue-i18n-kit check`, and the Vite check plugin
 - **Ignore lists** — `ignore.prune`, `ignore.duplicates`, `ignore.unused`, `ignore.scanExclude` whitelists protect dynamic keys, brand names, and test files
 - **Alphabetical merge** — `merge` now always sorts output keys alphabetically (like `sort`); use `--no-sort` to opt out
-- **TypeScript type generation** — `vue-i18n-kit types` generates a `TranslationKey` union type from locale files; `--watch` mode regenerates on change
+- **TypeScript type generation** — `vue-i18n-kit types` generates a `TranslationKey` union and augments `Register` so `useT().t` can use those keys
 - **Stale translation detection** — tracks when reference values change and flags translations in other locales as outdated; CLI `stale` command + editor filter + "Mark as reviewed" button
 - **XLIFF / PO export** — `vue-i18n-kit export` generates industry-standard XLIFF 1.2 or Gettext PO files for professional translators; translator notes are included
 - **XLIFF / PO import** — `vue-i18n-kit import` reads completed XLIFF or PO files back into locale JSON
 - **Coverage report** — `vue-i18n-kit stats` prints fill rate per locale and namespace to the console; `--format json` for CI pipelines; `--format html` for a self-contained visual report
 - **Machine translation** — auto-translate missing keys via LibreTranslate or DeepL (500k chars/month free); ICU placeholders and plurals are encoded as opaque XML tags so they survive translation intact
-- **Locale Editor UI** — browser-based editor with dashboard, inline editing, group operations, phantom key detection, plural preview, stale filter, XLIFF/PO export-import, and more
+- **Locale Editor UI** — dashboard, inline editing, plural forms, filters for missing, empty, warnings, and same-as-reference values, inherited base keys, XLIFF/PO import-export. The UI server listens on `127.0.0.1`
 
 ---
 
@@ -62,6 +62,7 @@ A missing translation key doesn't break the build or throw a console error — i
 | `vue`           | `^3.3.0`  | yes                          |
 | `vue-i18n`      | `^11.0.0` | yes                          |
 | `vite`          | `>=5.0.0` | only for the Vite plugin     |
+| `nuxt`          | `>=3.0.0` | only for the Nuxt module     |
 
 Neither `vue` nor `vue-i18n` is bundled — they must be installed in the consuming project.
 
@@ -92,7 +93,7 @@ src/
 }
 ```
 
-> **Tip:** Run `vue-i18n-kit init` to scaffold step 1 automatically (locale files, config, Vite plugin).
+> **Tip:** Run `vue-i18n-kit init` to scaffold step 1 automatically (locale files, config, Vite plugin or Nuxt module).
 
 **2. Register the plugin**
 
@@ -217,6 +218,23 @@ export default defineConfig({
 //       - buttons.cancel
 //       - profile.title
 ```
+
+### Nuxt
+
+Add the module in `nuxt.config`. It reads `i18n-kit.config.json`, installs the plugin, waits for the startup locale during SSR, and stores the selected locale in a cookie. During `nuxt dev` it also wraps translated strings and mounts the edit overlay. Production builds leave the editor out and still check locale files.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['vue-i18n-kit/nuxt'],
+})
+```
+
+```bash
+vue-i18n-kit dev
+```
+
+That command starts Nuxt and the fullscreen translation editor together. Hover a translated string and click the pencil to edit it. Set `i18nKit.autoInstall` to `false` if the app already calls `createVueI18nPlugin` in its own Nuxt plugin, and await `plugin.ready` there so SSR waits for lazy locale files.
 
 ---
 

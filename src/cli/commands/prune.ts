@@ -78,8 +78,11 @@ export function runPrune(options: PruneOptions): void {
     usedKeys = new Set(Object.keys(entries))
   } else {
     console.log('Scanning source files…')
-    const scanExclude = config?.ignore?.scanExclude ?? []
-    const entries = buildEntriesMap(cwd, scanExclude)
+    const scanExclude = [
+      ...(config?.scanner?.exclude ?? []),
+      ...(config?.ignore?.scanExclude ?? []),
+    ]
+    const entries = buildEntriesMap(cwd, scanExclude, config?.scanner?.include ?? [])
     usedKeys = new Set(Object.keys(entries))
   }
 

@@ -83,9 +83,13 @@ describe('wrapTranslationCalls', () => {
     expect(wrapTranslationCalls(src, DEFAULT_FNS)).toBeUndefined()
   })
 
-  it('skips attribute bindings', () => {
-    const src = sfc(`<input :placeholder="t('search.placeholder')" />`)
-    expect(wrapTranslationCalls(src, DEFAULT_FNS)).toBeUndefined()
+  it('marks placeholder, title, and v-html calls for in-context editing', () => {
+    const src = sfc(`<input :placeholder="t('search.placeholder')" :title="t('search.title')" />\n<div v-html="t('home.html')"></div>\n<!-- {{ t('hidden') }} -->`)
+    const result = wrapTranslationCalls(src, DEFAULT_FNS)!
+    expect(result).toContain(`v-i18n-inspect="'search.placeholder'"/>`)
+    expect(result).not.toContain(`/ v-i18n-inspect`)
+    expect(result).toContain(`v-html="t('home.html')" v-i18n-inspect="'home.html'"`)
+    expect(result).not.toContain('i18n-key="hidden"')
   })
 
   it('wraps key with special characters that are safe in HTML attributes', () => {

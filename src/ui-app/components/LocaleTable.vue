@@ -24,6 +24,7 @@ const props = defineProps<{
   rules?: I18nKitRules
   memoryEnabled?: boolean
   namespacesMode?: boolean
+  inheritedKeys?: Record<string, string[]>
 }>()
 
 const emit = defineEmits<{
@@ -58,7 +59,8 @@ const topNamespaces = computed(() => {
 // ── Toolbar ───────────────────────────────────────────────────────────────────
 
 const search = ref('')
-const filter  = ref<'all' | 'missing' | 'complete' | 'unused' | 'phantom' | 'stale'>('all')
+const filter  = ref<'all' | 'missing' | 'complete' | 'unused' | 'phantom' | 'stale' | 'empty' | 'warnings' | 'same'>('all')
+const filterLocale = ref('')
 
 // External search override (e.g. from namespace click in Dashboard)
 watch(() => props.externalSearch, val => { if (val != null) search.value = val }, { immediate: true })
@@ -110,6 +112,23 @@ function lengthRatio(key: string, code: string): number {
 
 function isMissing(key: string, code: string): boolean { return props.localeData[code]?.[key] === undefined }
 function isEmpty(key: string, code: string): boolean    { return props.localeData[code]?.[key] === '' }
+function isInherited(key: string, code: string): boolean {
+  return props.inheritedKeys?.[code]?.includes(key) ?? false
+}
+function localeCodes(): string[] {
+  return filterLocale.value ? [filterLocale.value] : props.locales.map((locale) => locale.code)
+}
+function hasWarning(key: string, code: string): boolean {
+  if (isMissing(key, code) || isEmpty(key, code)) return false
+  const rules = props.rules
+  const lenFactor = rules?.lengthWarningFactor ?? 2.5
+  const minLen = rules?.minValueLength ?? 0
+  return hasPlaceholderMismatch(key, code)
+    || ((rules?.warnOnHtmlTags !== false) && hasTagMismatch(key, code))
+    || ((rules?.warnOnIcuErrors !== false) && !!getIcuError(props.localeData[code]?.[key] ?? ''))
+    || (lenFactor > 0 && lengthRatio(key, code) > lenFactor)
+    || (minLen > 0 && (props.localeData[code]?.[key]?.length ?? 0) < minLen)
+}
 
 // ── Row building (recursive tree) ────────────────────────────────────────────
 
@@ -191,8 +210,19 @@ function keyPassesFilters(key: string): boolean {
   if (filter.value === 'unused'   && props.entries[key]?.length) return false
   if (filter.value === 'phantom'  && !props.phantomKeys?.includes(key)) return false
   if (filter.value === 'stale'    && !props.staleKeys?.includes(key)) return false
-  if (filter.value === 'missing'  && !props.locales.some(l => !props.localeData[l.code]?.[key])) return false
-  if (filter.value === 'complete' && props.locales.some(l => !props.localeData[l.code]?.[key]))  return false
+  if (filter.value === 'missing'  && !localeCodes().some(code => isMissing(key, code))) return false
+  if (filter.value === 'complete' && localeCodes().some(code => isMissing(key, code)))  return false
+  if (filter.value === 'empty' && !localeCodes().some(code => isEmpty(key, code))) return false
+  if (filter.value === 'warnings' && !localeCodes().some(code => hasWarning(key, code))) return false
+  if (filter.value === 'same') {
+    const ref = props.localeData[props.referenceLocale]?.[key]
+    const same = props.locales.some((locale) =>
+      locale.code !== props.referenceLocale &&
+      !!props.localeData[locale.code]?.[key] &&
+      props.localeData[locale.code]?.[key] === ref,
+    )
+    if (!same) return false
+  }
   return true
 }
 
@@ -463,6 +493,37 @@ function parseIcuCases(str: string, varName: string): Record<string, string> | n
   return Object.keys(cases).length ? cases : null
 }
 
+function pluralVariable(value: string): string | null {
+  return value.match(/\{(\w+)\s*,\s*plural\s*,/)?.[1] ?? null
+}
+
+function replacePlural(value: string, varName: string, cases: Record<string, string>): string {
+  const startRe = new RegExp(`\\{\\s*${varName}\\s*,\\s*plural\\s*,\\s*`)
+  const match = startRe.exec(value)
+  if (!match) return value
+  let depth = 0
+  let end = match.index
+  for (let i = match.index; i < value.length; i++) {
+    if (value[i] === '{') depth++
+    else if (value[i] === '}') {
+      depth--
+      if (depth === 0) { end = i + 1; break }
+    }
+  }
+  const body = Object.entries(cases).map(([name, text]) => `${name} {${text}}`).join(' ')
+  return value.slice(0, match.index) + `{${varName}, plural, ${body}}` + value.slice(end)
+}
+
+function savePluralCase(key: string, code: string, caseName: string, text: string) {
+  const current = props.localeData[code]?.[key] ?? ''
+  const varName = pluralVariable(current)
+  if (!varName) return
+  const cases = parseIcuCases(current, varName)
+  if (!cases) return
+  cases[caseName] = text
+  emit('save', code, key, replacePlural(current, varName, cases))
+}
+
 // ── Jump to key ───────────────────────────────────────────────────────────────
 
 function jumpToKey(key: string) {
@@ -631,7 +692,8 @@ function cellClass(key: string, code: string) {
   const lenWarn  = lenFactor > 0 && !editing && !missing && !empty && lengthRatio(key, code) > lenFactor
   const minLen   = rules?.minValueLength ?? 0
   const tooShort = minLen > 0 && !editing && !missing && !empty && (props.localeData[code]?.[key]?.length ?? 0) < minLen
-  const unused   = !props.entries[key]?.length
+  const usageKnown = Object.keys(props.entries).length > 0
+  const unused   = usageKnown && !props.entries[key]?.length
   const isDup    = (rules?.warnOnDuplicateValues !== false) && (props.duplicateKeys?.includes(key) ?? false)
   return { missing, empty, editing, mismatch, 'tag-warn': tagWarn, 'icu-err': icuErr, 'len-warn': lenWarn || tooShort, 'key-unused': unused && !missing, 'is-dup': isDup && !missing && !empty }
 }
@@ -704,6 +766,13 @@ function fileUrl(file: string): string {
         <Icon name="clock" :size="11" />outdated
         <span class="filter-count filter-count--stale">{{ staleKeys.length }}</span>
       </button>
+      <button class="filter-btn" :class="{ active: filter === 'empty' }" @click="filter = filter === 'empty' ? 'all' : 'empty'">empty</button>
+      <button class="filter-btn" :class="{ active: filter === 'warnings' }" @click="filter = filter === 'warnings' ? 'all' : 'warnings'">warnings</button>
+      <button class="filter-btn" :class="{ active: filter === 'same' }" @click="filter = filter === 'same' ? 'all' : 'same'">same as reference</button>
+      <select v-model="filterLocale" class="filter-locale" title="Limit missing, empty, and warning filters to one locale">
+        <option value="">all locales</option>
+        <option v-for="locale in locales" :key="locale.code" :value="locale.code">{{ locale.code }}</option>
+      </select>
     </div>
 
     <div class="toolbar-sep" />
@@ -824,7 +893,8 @@ function fileUrl(file: string): string {
                   <span v-if="staleKeys?.includes(row.key)" class="badge-stale" title="Reference value changed — needs review"><Icon name="clock" :size="8" />outdated</span>
                   <span v-if="notes[row.key]" class="note-indicator" :title="notes[row.key]"><Icon name="note" :size="9" /></span>
                   <span v-if="duplicateKeys?.includes(row.key)" class="badge-dup" title="Same value in all locales"><Icon name="shuffle" :size="8" />dup</span>
-                  <span v-if="!phantomKeys?.includes(row.key) && !entries[row.key]?.length" class="badge-unused"><Icon name="zap" :size="8" />unused</span>
+                  <span v-if="Object.keys(entries).length && !phantomKeys?.includes(row.key) && !entries[row.key]?.length" class="badge-unused"><Icon name="zap" :size="8" />unused</span>
+                  <span v-if="locales.some(locale => isInherited(row.key, locale.code))" class="badge-inherited" title="Value comes from the base dictionary">inherited</span>
                   <div class="key-actions" @click.stop>
                     <template v-if="!phantomKeys?.includes(row.key)">
                       <button class="btn-action" title="Rename" :disabled="isLocked(row.key)" @click.stop="openRename(row.key)"><Icon name="edit" :size="11" /></button>
@@ -869,6 +939,7 @@ function fileUrl(file: string): string {
                   <span v-else-if="isEmpty(row.key, locale.code)" class="cell-empty">— empty —</span>
                   <template v-else>
                     {{ localeData[locale.code]?.[row.key] }}
+                    <span v-if="isInherited(row.key, locale.code)" class="cell-inherited">base</span>
                     <Icon v-if="isLocked(row.key)" name="lock" :size="10" class="lock-icon" />
                     <Icon v-else-if="cellWarningIcon(row.key, locale.code)" :name="cellWarningIcon(row.key, locale.code)!" :size="11" class="warn-icon" />
                   </template>
@@ -913,6 +984,21 @@ function fileUrl(file: string): string {
                       <div v-for="locale in locales" :key="locale.code" class="interp-preview-row">
                         <span class="interp-code">{{ locale.meta?.flag ?? '' }} {{ locale.code }}</span>
                         <span class="interp-result">{{ renderIcuFull(localeData[locale.code]?.[row.key] ?? '', row.key, locale.code) }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div v-if="pluralVariable(localeData[referenceLocale]?.[row.key] ?? '')" class="detail-section">
+                    <span class="detail-label"><Icon name="layers" :size="11" />Plural forms</span>
+                    <div class="plural-grid">
+                      <div v-for="locale in locales" :key="locale.code" class="plural-locale">
+                        <span class="interp-code">{{ locale.code }}</span>
+                        <template v-if="pluralVariable(localeData[locale.code]?.[row.key] ?? '')">
+                          <label v-for="(text, name) in (parseIcuCases(localeData[locale.code]?.[row.key] ?? '', pluralVariable(localeData[locale.code]?.[row.key] ?? '') ?? '') ?? {})" :key="name" class="plural-field">
+                            <span>{{ name }}</span>
+                            <input class="interp-input" :value="text" :disabled="isLocked(row.key)" @change="savePluralCase(row.key, locale.code, String(name), ($event.target as HTMLInputElement).value)" />
+                          </label>
+                        </template>
+                        <span v-else class="cell-missing">— missing —</span>
                       </div>
                     </div>
                   </div>
@@ -1234,6 +1320,11 @@ tr.group-row:hover .group-actions { opacity: 1; }
 td.kb-focus-cell { box-shadow: inset 0 0 0 1px rgba(129,140,248,0.4); }
 
 .note-indicator { display: inline-flex; align-items: center; color: #818cf8; opacity: 0.7; flex-shrink: 0; }
+.badge-inherited, .cell-inherited { margin-left: 6px; color: #818cf8; font-size: 10px; }
+.plural-grid { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.plural-locale { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.plural-field { display: flex; align-items: center; gap: 6px; color: #a1a1aa; font-size: 11px; }
+.filter-locale { height: 26px; background: #18181b; color: #e4e4e7; border: 1px solid #27272a; border-radius: 6px; padding: 0 6px; }
 .badge-unused {
   display: inline-flex; align-items: center; gap: 3px; font-size: 9px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
   color: #3f3f46; background: #111113; border: 1px solid #1c1c1f; border-radius: 3px; padding: 1px 5px; flex-shrink: 0;

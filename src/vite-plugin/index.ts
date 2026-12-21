@@ -2,6 +2,9 @@ import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, statSy
 import { resolve, join, dirname } from 'node:path'
 import { compareLocales } from '../utils/localeKeys'
 import { buildEntriesMap } from '../utils/scanner'
+import { mergeMessages } from '../utils/mergeMessages'
+import { findLocaleRuleIssues } from '../utils/localeRules'
+import { readConfig, resolveExtendsDir, readBaseLocales } from '../config/index'
 import type { LocaleMismatch } from '../utils/localeKeys'
 
 // ResolvedConfig used only internally — Plugin is NOT imported to avoid
@@ -139,14 +142,20 @@ function buildReport(mismatches: LocaleMismatch[], refLocale: string): string {
  * })
  */
 export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePlugin {
-  const { localesDir = 'src/locales', defaultLocale, failOnMissing = false } = options
+  const { localesDir = 'src/locales', defaultLocale, failOnMissing = false, rules } = options
 
   let resolvedLocalesDir = ''
+  let baseLocales: Record<string, Record<string, unknown>> = {}
+  let configRules: I18nKitRules = {}
+  const localeFiles = new Map<string, string>()
 
   function runCheck(
     emit: (type: 'warn' | 'error', message: string) => void,
   ): void {
     const locales = loadLocaleFiles(resolvedLocalesDir)
+    for (const [code, messages] of Object.entries(locales)) {
+      if (baseLocales[code]) locales[code] = mergeMessages(baseLocales[code], messages)
+    }
     const localeNames = Object.keys(locales)
     if (localeNames.length < 2) return
 
@@ -164,10 +173,16 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
     }
 
     const mismatches = compareLocales(reference, others)
-    if (mismatches.length === 0) return
+    const ruleIssues = findLocaleRuleIssues(locales, refLocale, rules ?? configRules)
+    if (mismatches.length === 0 && ruleIssues.length === 0) return
 
-    const report = buildReport(mismatches, refLocale)
-    emit(failOnMissing ? 'error' : 'warn', report)
+    const lines = mismatches.length ? [buildReport(mismatches, refLocale)] : []
+    if (ruleIssues.length) {
+      lines.push('[vue-i18n-kit] Translation rule warnings:')
+      for (const issue of ruleIssues) lines.push(`  ${issue.locale} ${issue.key}: ${issue.message}`)
+    }
+    const hasMissing = mismatches.some((item) => item.missing.length > 0)
+    emit(failOnMissing && hasMissing ? 'error' : 'warn', lines.join('\n'))
   }
 
   return {
@@ -177,6 +192,31 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
     configResolved(config: unknown) {
       const cfg = config as ResolvedConfig
       resolvedLocalesDir = resolve(cfg.root, localesDir)
+      const kit = readConfig(cfg.root)
+      const extendsDir = kit ? resolveExtendsDir(cfg.root, kit) : null
+      baseLocales = extendsDir ? readBaseLocales(extendsDir) : {}
+      configRules = kit?.rules ?? {}
+      localeFiles.clear()
+      if (kit?.locales.length) {
+        for (const locale of kit.locales) localeFiles.set(resolve(cfg.root, locale.path), locale.code)
+      } else if (existsSync(resolvedLocalesDir)) {
+        for (const file of readdirSync(resolvedLocalesDir).filter((name) => name.endsWith('.json'))) {
+          localeFiles.set(join(resolvedLocalesDir, file), file.slice(0, -5))
+        }
+      }
+    },
+
+    transform(code: string, id: string) {
+      const file = id.split('?')[0]
+      const locale = localeFiles.get(file)
+      const base = locale ? baseLocales[locale] : undefined
+      if (!base) return
+      try {
+        const project = JSON.parse(code) as Record<string, unknown>
+        return JSON.stringify(mergeMessages(base, project))
+      } catch {
+        return
+      }
     },
 
     buildStart() {
@@ -317,7 +357,12 @@ export function vueI18nMapPlugin(options: I18nMapPluginOptions): VitePlugin {
       cfg.logger.info(`[vue-i18n-kit] Locale map written to ${output}`)
 
       // ── locales.entries.json ─────────────────────────────────────────────
-      const entriesMap = buildEntriesMap(root)
+      const kit = readConfig(root)
+      const scanExclude = [
+        ...(kit?.scanner?.exclude ?? []),
+        ...(kit?.ignore?.scanExclude ?? []),
+      ]
+      const entriesMap = buildEntriesMap(root, scanExclude, kit?.scanner?.include ?? [])
       const entriesOutput = output.replace(/[^/\\]+$/, 'locales.entries.json')
       writeFileSync(
         resolve(root, entriesOutput),
@@ -614,7 +659,7 @@ export interface I18nDevPluginOptions {
   /**
    * Width of the iframe editor panel opened via «Open in editor panel».
    * Accepts any valid CSS width value.
-   * @default '480px'
+   * @default '100vw'
    */
   iframeWidth?: string
 }
@@ -719,16 +764,66 @@ export function vueI18nDevPlugin(options: I18nDevPluginOptions = {}): VitePlugin
  * with `<I18nInspect i18n-key="key">{{ … }}</I18nInspect>`.
  *
  * Rules:
- * - Only interpolations (`{{ }}`), never element attributes.
- * - Only literal string keys — dynamic expressions are skipped.
- * - Already-wrapped calls (immediately followed by `</I18nInspect>`) are not
- *   double-wrapped, so files with explicit `<I18nInspect>` markup are safe.
- * - Template literals containing `${}` are skipped (dynamic key).
+ * - Text interpolations (`{{ }}`) are wrapped in `<I18nInspect>`.
+ * - `placeholder`, `title`, `aria-label`, and `v-html` with a literal `t()` call
+ *   get `v-i18n-inspect` on the element.
+ * - HTML comments are left untouched.
+ * - Dynamic keys are skipped.
+ * - Already-wrapped calls are not double-wrapped.
  *
  * Returns `undefined` (no change) when the template is unchanged.
  *
  * @internal exported for unit-testing
  */
+function commentSpans(content: string): Array<[number, number]> {
+  const spans: Array<[number, number]> = []
+  const re = /<!--[\s\S]*?-->/g
+  let match: RegExpExecArray | null
+  while ((match = re.exec(content))) spans.push([match.index, match.index + match[0].length])
+  return spans
+}
+
+function insideSpan(spans: Array<[number, number]>, index: number): boolean {
+  return spans.some(([start, end]) => index >= start && index < end)
+}
+
+function annotateAttributeTranslations(content: string, fnPattern: string): string {
+  const spans = commentSpans(content)
+  const attrRe = new RegExp(
+    `(?:placeholder|title|aria-label)\\s*=\\s*(["'])[^"'\\n]*\\{\\{\\s*(?:${fnPattern})\\(\\s*(['"\`])([^'"\`\\n]+)\\2|` +
+    `(?::placeholder|:title|:aria-label|v-html)\\s*=\\s*(["'])(?:${fnPattern})\\(\\s*(['"\`])([^'"\`\\n]+)\\5`,
+    'g',
+  )
+  const hits: Array<{ index: number; key: string }> = []
+  let match: RegExpExecArray | null
+  while ((match = attrRe.exec(content))) {
+    const key = match[3] || match[6]
+    if (!key || key.includes('${') || insideSpan(spans, match.index)) continue
+    hits.push({ index: match.index, key })
+  }
+  if (!hits.length) return content
+
+  let result = ''
+  let cursor = 0
+  const usedTags = new Set<number>()
+  for (const hit of hits) {
+    const tagStart = content.lastIndexOf('<', hit.index)
+    if (tagStart < 0 || usedTags.has(tagStart)) continue
+    const tagEnd = content.indexOf('>', hit.index)
+    if (tagEnd < 0) continue
+    const tag = content.slice(tagStart, tagEnd)
+    if (tag.startsWith('</') || tag.includes('v-i18n-inspect') || tag.includes('<!--')) continue
+    usedTags.add(tagStart)
+    const safeKey = hit.key.replace(/'/g, "\\'")
+    const insertAt = content[tagEnd - 1] === '/' ? tagEnd - 1 : tagEnd
+    result += content.slice(cursor, insertAt)
+    result += ` v-i18n-inspect="'${safeKey}'"`
+    cursor = insertAt
+  }
+  result += content.slice(cursor)
+  return result
+}
+
 export function wrapTranslationCalls(source: string, fnAliases: string[]): string | undefined {
   // Locate the <template> block (Vue SFC has exactly one)
   const templateStart = source.indexOf('<template')
@@ -757,11 +852,13 @@ export function wrapTranslationCalls(source: string, fnAliases: string[]): strin
 
   let result = ''
   let cursor = 0
+  const comments = commentSpans(content)
 
   let m: RegExpExecArray | null
   while ((m = startRe.exec(content)) !== null) {
     const interpStart = m.index
     const key = m[2]
+    if (insideSpan(comments, interpStart)) continue
 
     // Skip template literals with dynamic expressions
     if (key.includes('${')) continue
@@ -807,6 +904,7 @@ export function wrapTranslationCalls(source: string, fnAliases: string[]): strin
   }
 
   result += content.slice(cursor)
+  result = annotateAttributeTranslations(result, escapedNames)
 
   if (result === content) return
   return before + result + after
@@ -860,32 +958,36 @@ const createApp = (...args) => {
  *
  * The bundle's `export { ... }` block is replaced with local `const` aliases
  * so that `I18nInspect` and `DevOverlay` are available in scope for the
- * bootstrap code appended below.
+ * bootstrap code appended below. The same names are re-exported so a Nuxt
+ * plugin can register them during SSR, where `window` is unavailable.
  *
- * @internal
+ * Bootstrap touches `window` / `document` only in the browser. Nuxt imports
+ * this module on the server to register `I18nInspect` before render.
+ *
+ * @internal exported for unit-testing
  */
-function buildDevOverlayCode(uiUrl: string, overlayIndexPath: string, iframeWidth: string): string {
-  let overlayContent: string
-  try {
-    overlayContent = readFileSync(overlayIndexPath, 'utf-8')
-  } catch {
-    return `console.error('[vue-i18n-kit] dev overlay bundle not found: ${overlayIndexPath.replace(/\\/g, '/')}')`
-  }
-
+export function renderDevOverlayModule(overlayContent: string, uiUrl: string, iframeWidth: string): string {
   // Replace `export { origName as alias, ... }` at the end of the bundle with
-  // `const alias = origName` local declarations so the names stay in scope.
+  // `const alias = origName` local declarations so the names stay in scope,
+  // then re-export the public names for Nuxt's inspect plugin.
   const strippedContent = overlayContent.replace(
     /export\s*\{([\s\S]*?)\}\s*;?\s*$/,
-    (_match, body: string) =>
-      body
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => {
-          const m = s.match(/^(\S+)\s+as\s+(\S+)$/)
-          return m ? `const ${m[2]} = ${m[1]}` : `/* ${s} — already in scope */`
-        })
-        .join('\n'),
+    (_match, body: string) => {
+      const aliases: string[] = []
+      const exported: string[] = []
+      for (const raw of body.split(',')) {
+        const s = raw.trim()
+        if (!s) continue
+        const m = s.match(/^(\S+)\s+as\s+(\S+)$/)
+        if (m) {
+          aliases.push(`const ${m[2]} = ${m[1]}`)
+          exported.push(m[2])
+        } else {
+          exported.push(s)
+        }
+      }
+      return `${aliases.join('\n')}\nexport { ${exported.join(', ')} }`
+    },
   )
 
   const uiUrlJson = JSON.stringify(uiUrl)
@@ -899,11 +1001,17 @@ import { createApp } from 'vue'
 ${strippedContent}
 
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
-window.__I18N_KIT_INSPECT_COMPONENT__ = I18nInspect
-window.__I18N_KIT_INSPECT_DIRECTIVE__ = vI18nInspect
-window.__I18N_KIT_UI_URL__ = ${uiUrlJson}
+// SSR (Nuxt) evaluates this module on the server. Touch the DOM only in the browser.
+const __ik_isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined'
+
+if (__ik_isBrowser) {
+  window.__I18N_KIT_INSPECT_COMPONENT__ = I18nInspect
+  window.__I18N_KIT_INSPECT_DIRECTIVE__ = vI18nInspect
+  window.__I18N_KIT_UI_URL__ = ${uiUrlJson}
+}
 
 function __ik_mountOverlay() {
+  if (!__ik_isBrowser) return
   if (document.getElementById('__i18n-kit-overlay__')) return
   const el = document.createElement('div')
   el.id = '__i18n-kit-overlay__'
@@ -911,10 +1019,23 @@ function __ik_mountOverlay() {
   createApp(DevOverlay, { uiUrl: ${uiUrlJson}, iframeWidth: ${JSON.stringify(iframeWidth)} }).mount(el)
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', __ik_mountOverlay)
-} else {
-  __ik_mountOverlay()
+if (__ik_isBrowser) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', __ik_mountOverlay)
+  } else {
+    __ik_mountOverlay()
+  }
 }
 `
+}
+
+function buildDevOverlayCode(uiUrl: string, overlayIndexPath: string, iframeWidth: string): string {
+  let overlayContent: string
+  try {
+    overlayContent = readFileSync(overlayIndexPath, 'utf-8')
+  } catch {
+    return `console.error('[vue-i18n-kit] dev overlay bundle not found: ${overlayIndexPath.replace(/\\/g, '/')}')`
+  }
+
+  return renderDevOverlayModule(overlayContent, uiUrl, iframeWidth)
 }

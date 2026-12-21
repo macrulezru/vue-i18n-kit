@@ -6,6 +6,7 @@ import {
 } from 'node:fs'
 import { join, resolve, relative, dirname } from 'node:path'
 import { buildEntriesMap, scanFiles } from '../../utils/scanner.js'
+import { readConfig } from '../../config/index.js'
 
 // ── Bracket/string-literal-aware matching ─────────────────────────────────────
 
@@ -303,7 +304,12 @@ function generateLocaleMap(cwd: string, locales: DiscoveredLocale[], output: str
 }
 
 function generateEntriesMap(cwd: string, output: string): void {
-  const map = buildEntriesMap(cwd)
+  const config = readConfig(cwd)
+  const exclude = [
+    ...(config?.scanner?.exclude ?? []),
+    ...(config?.ignore?.scanExclude ?? []),
+  ]
+  const map = buildEntriesMap(cwd, exclude, config?.scanner?.include ?? [])
   const outPath = resolve(cwd, output)
   writeFileSync(outPath, JSON.stringify(map, null, 2) + '\n', 'utf-8')
 }
@@ -320,13 +326,15 @@ const NUXT_CONFIG_NAMES = [
 ]
 
 export function findProjectConfig(cwd: string): { path: string; kind: ConfigKind } | null {
-  for (const name of VITE_CONFIG_NAMES) {
-    const p = join(cwd, name)
-    if (existsSync(p)) return { path: p, kind: 'vite' }
-  }
+  // Nuxt projects can also contain a vite.config file. The Nuxt config wins,
+  // otherwise init would wire the Vue editor plugin instead of the Nuxt module.
   for (const name of NUXT_CONFIG_NAMES) {
     const p = join(cwd, name)
     if (existsSync(p)) return { path: p, kind: 'nuxt' }
+  }
+  for (const name of VITE_CONFIG_NAMES) {
+    const p = join(cwd, name)
+    if (existsSync(p)) return { path: p, kind: 'vite' }
   }
   return null
 }
@@ -494,6 +502,50 @@ export function updateConfig(configPath: string, kind: ConfigKind, locales: Disc
         content = content.slice(0, nuxtInnerIdx + 1) + viteBlock + content.slice(nuxtInnerIdx + 1)
       }
     }
+  }
+
+  writeFileSync(configPath, content, 'utf-8')
+}
+
+/**
+ * Adds `vue-i18n-kit/nuxt` to `modules` in nuxt.config.
+ * The module registers the in-context editor; a bare `vueI18nDevPlugin()`
+ * entry is not enough in Nuxt because HTML is rendered by Nitro.
+ * No-ops if the module is already listed.
+ */
+export function updateNuxtModule(configPath: string): void {
+  let content = readFileSync(configPath, 'utf-8')
+  if (content.includes('vue-i18n-kit/nuxt')) return
+
+  const modulesMatch = content.match(/modules\s*:\s*\[/)
+  if (modulesMatch && modulesMatch.index !== undefined) {
+    const bracketIdx = modulesMatch.index + modulesMatch[0].length - 1
+    const closeBracketIdx = findMatchingClose(content, bracketIdx)
+    if (closeBracketIdx === -1) {
+      console.warn('[vue-i18n-kit] Could not parse modules array — add vue-i18n-kit/nuxt manually')
+      return
+    }
+    let insertPos = closeBracketIdx
+    while (insertPos > 0 && content[insertPos - 1] !== '\n') insertPos--
+    const indentMatch = content.slice(insertPos, closeBracketIdx).match(/^\s*/)
+    const indent = indentMatch?.[0] || '    '
+    content = content.slice(0, insertPos) + `${indent}'vue-i18n-kit/nuxt',\n` + content.slice(insertPos)
+  } else {
+    const nuxtConfigMatch = content.match(/defineNuxtConfig\s*\(/)
+    if (!nuxtConfigMatch || nuxtConfigMatch.index === undefined) {
+      console.warn('[vue-i18n-kit] Could not find defineNuxtConfig — add vue-i18n-kit/nuxt manually')
+      return
+    }
+    const nuxtOpenIdx = content.indexOf('(', nuxtConfigMatch.index + nuxtConfigMatch[0].length - 1)
+    const nuxtInnerIdx = content.indexOf('{', nuxtOpenIdx)
+    if (nuxtInnerIdx === -1) {
+      console.warn('[vue-i18n-kit] Could not parse defineNuxtConfig — add vue-i18n-kit/nuxt manually')
+      return
+    }
+    content =
+      content.slice(0, nuxtInnerIdx + 1) +
+      `\n  modules: ['vue-i18n-kit/nuxt'],` +
+      content.slice(nuxtInnerIdx + 1)
   }
 
   writeFileSync(configPath, content, 'utf-8')

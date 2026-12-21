@@ -126,7 +126,21 @@ export interface I18nService<TMeta extends Record<string, unknown> = Record<stri
  */
 export type I18nPlugin<TMeta extends Record<string, unknown> = Record<string, unknown>> = Plugin & {
   readonly service: I18nService<TMeta>
+  /**
+   * Resolves when the startup locale (and a lazy fallback locale, if any)
+   * has finished loading. Await this in an async Nuxt plugin so SSR HTML
+   * already contains translated strings.
+   */
+  readonly ready: Promise<void>
 }
+
+/**
+ * Augment this interface to type translation keys.
+ * `vue-i18n-kit types` writes the augmentation into the generated `.d.ts`.
+ */
+export interface Register {}
+
+export type MessageKey = Register extends { key: infer Key } ? Key : string
 
 export interface I18nPluginOptions {
   /** Default locale to use on startup */
@@ -158,4 +172,10 @@ export interface I18nPluginOptions {
 
   /** Extra options passed directly to vue-i18n's createI18n */
   vueI18nOptions?: Record<string, unknown>
+
+  /**
+   * Shared dictionary merged under each locale's messages.
+   * Project keys win. Used when `i18n-kit.config.json` has `extends`.
+   */
+  baseLocales?: Record<string, LocaleMessages | (() => Promise<LocaleMessages | { default: LocaleMessages }>)>
 }

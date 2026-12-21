@@ -35,6 +35,31 @@ export default defineConfig([
     platform: 'node',
   },
 
+  // ── Nuxt module (Node.js). Loads the built Vite plugin at runtime so
+  // vueI18nDevPlugin keeps resolving the overlay bundle from dist/vite-plugin/.
+  {
+    entry: { 'nuxt/module': 'src/nuxt/module.ts' },
+    format: ['esm', 'cjs'],
+    dts: true,
+    sourcemap: false,
+    platform: 'node',
+    shims: true,
+  },
+
+  // ── Nuxt runtime plugin. `#app` and the overlay virtual module exist only
+  // inside a Nuxt build, so they stay external and this entry emits no d.ts.
+  {
+    entry: {
+      'nuxt/runtime/inspect-plugin': 'src/nuxt/runtime/inspect-plugin.ts',
+      'nuxt/runtime/i18n-plugin': 'src/nuxt/runtime/i18n-plugin.ts',
+    },
+    format: ['esm'],
+    dts: false,
+    sourcemap: false,
+    platform: 'neutral',
+    external: ['#app', 'vue-i18n-kit', 'virtual:vue-i18n-kit/dev-overlay', 'virtual:vue-i18n-kit/locales'],
+  },
+
   // ── CLI (Node.js executable, CJS only) ─────────────────────────────────────
   {
     entry: { 'cli/index': 'src/cli/index.ts' },
