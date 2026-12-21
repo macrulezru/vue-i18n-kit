@@ -23,7 +23,7 @@ A reusable Vue 3 localization plugin that wraps [`vue-i18n`](https://vue-i18n.in
 - **Vite check plugin** — checks all locale files for missing or extra keys at build time (import from `vue-i18n-kit/vite`)
 - **Vite inline plugin** — `vueI18nInlinePlugin` bakes all locale JSON into the bundle as a static virtual module — zero HTTP requests at runtime
 - **Vite namespace plugin** — `vueI18nNamespacePlugin` scans split locale directories and generates a virtual module with per-namespace dynamic imports
-- **In-context translation editor** — `vueI18nDevPlugin` overlays a pencil icon on every translated string during development; click to edit inline
+- **In-context translation editor** — `vueI18nDevPlugin` overlays a pencil icon on every translated string during development; click to edit inline. Nuxt apps enable the same editor with the `vue-i18n-kit/nuxt` module
 - **CLI** — `vue-i18n-kit init / add / check / merge / prune` scaffolds, audits, and cleans locale files from the terminal
 - **Dictionary merge** — `vue-i18n-kit merge` deep-merges a shared/corporate base dictionary into project locale files
 - **Dead key pruning** — `vue-i18n-kit prune` removes keys not referenced anywhere in the source code
@@ -62,6 +62,7 @@ A missing translation key doesn't break the build or throw a console error — i
 | `vue`           | `^3.3.0`  | yes                          |
 | `vue-i18n`      | `^11.0.0` | yes                          |
 | `vite`          | `>=5.0.0` | only for the Vite plugin     |
+| `nuxt`          | `>=3.0.0` | only for the Nuxt module     |
 
 Neither `vue` nor `vue-i18n` is bundled — they must be installed in the consuming project.
 
@@ -92,7 +93,7 @@ src/
 }
 ```
 
-> **Tip:** Run `vue-i18n-kit init` to scaffold step 1 automatically (locale files, config, Vite plugin).
+> **Tip:** Run `vue-i18n-kit init` to scaffold step 1 automatically (locale files, config, Vite plugin or Nuxt module).
 
 **2. Register the plugin**
 
@@ -217,6 +218,22 @@ export default defineConfig({
 //       - buttons.cancel
 //       - profile.title
 ```
+
+### Nuxt
+
+Add the module in `nuxt.config`. During `nuxt dev` it wraps translated strings, registers the inspect component on the server and the client, and mounts the edit overlay in the browser. Production builds leave the editor out.
+
+```ts
+// nuxt.config.ts
+export default defineNuxtConfig({
+  modules: ['vue-i18n-kit/nuxt'],
+  i18nKit: {
+    uiUrl: 'http://localhost:4173',
+  },
+})
+```
+
+Start the editor UI with `vue-i18n-kit ui` (or `vue-i18n-kit dev`) and open the Nuxt app. Hover a translated string and click the pencil to edit it.
 
 ---
 

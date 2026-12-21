@@ -9,6 +9,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Nuxt module `vue-i18n-kit/nuxt` — enables the in-context translation editor in `nuxt dev`. Registers `I18nInspect` and `v-i18n-inspect` on the Nuxt Vue app during SSR and on the client, and mounts the edit overlay in the browser. `vue-i18n-kit init` offers to add the module to `nuxt.config`.
+
+### Fixed
+
+- Dev overlay bootstrap no longer touches `window` or `document` during SSR, so the overlay virtual module can be imported by Nuxt.
+
 ---
 
 ## [0.4.8] — 2026-09-03

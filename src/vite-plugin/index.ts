@@ -860,32 +860,36 @@ const createApp = (...args) => {
  *
  * The bundle's `export { ... }` block is replaced with local `const` aliases
  * so that `I18nInspect` and `DevOverlay` are available in scope for the
- * bootstrap code appended below.
+ * bootstrap code appended below. The same names are re-exported so a Nuxt
+ * plugin can register them during SSR, where `window` is unavailable.
  *
- * @internal
+ * Bootstrap touches `window` / `document` only in the browser. Nuxt imports
+ * this module on the server to register `I18nInspect` before render.
+ *
+ * @internal exported for unit-testing
  */
-function buildDevOverlayCode(uiUrl: string, overlayIndexPath: string, iframeWidth: string): string {
-  let overlayContent: string
-  try {
-    overlayContent = readFileSync(overlayIndexPath, 'utf-8')
-  } catch {
-    return `console.error('[vue-i18n-kit] dev overlay bundle not found: ${overlayIndexPath.replace(/\\/g, '/')}')`
-  }
-
+export function renderDevOverlayModule(overlayContent: string, uiUrl: string, iframeWidth: string): string {
   // Replace `export { origName as alias, ... }` at the end of the bundle with
-  // `const alias = origName` local declarations so the names stay in scope.
+  // `const alias = origName` local declarations so the names stay in scope,
+  // then re-export the public names for Nuxt's inspect plugin.
   const strippedContent = overlayContent.replace(
     /export\s*\{([\s\S]*?)\}\s*;?\s*$/,
-    (_match, body: string) =>
-      body
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((s) => {
-          const m = s.match(/^(\S+)\s+as\s+(\S+)$/)
-          return m ? `const ${m[2]} = ${m[1]}` : `/* ${s} — already in scope */`
-        })
-        .join('\n'),
+    (_match, body: string) => {
+      const aliases: string[] = []
+      const exported: string[] = []
+      for (const raw of body.split(',')) {
+        const s = raw.trim()
+        if (!s) continue
+        const m = s.match(/^(\S+)\s+as\s+(\S+)$/)
+        if (m) {
+          aliases.push(`const ${m[2]} = ${m[1]}`)
+          exported.push(m[2])
+        } else {
+          exported.push(s)
+        }
+      }
+      return `${aliases.join('\n')}\nexport { ${exported.join(', ')} }`
+    },
   )
 
   const uiUrlJson = JSON.stringify(uiUrl)
@@ -899,11 +903,17 @@ import { createApp } from 'vue'
 ${strippedContent}
 
 // ── Bootstrap ─────────────────────────────────────────────────────────────────
-window.__I18N_KIT_INSPECT_COMPONENT__ = I18nInspect
-window.__I18N_KIT_INSPECT_DIRECTIVE__ = vI18nInspect
-window.__I18N_KIT_UI_URL__ = ${uiUrlJson}
+// SSR (Nuxt) evaluates this module on the server. Touch the DOM only in the browser.
+const __ik_isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined'
+
+if (__ik_isBrowser) {
+  window.__I18N_KIT_INSPECT_COMPONENT__ = I18nInspect
+  window.__I18N_KIT_INSPECT_DIRECTIVE__ = vI18nInspect
+  window.__I18N_KIT_UI_URL__ = ${uiUrlJson}
+}
 
 function __ik_mountOverlay() {
+  if (!__ik_isBrowser) return
   if (document.getElementById('__i18n-kit-overlay__')) return
   const el = document.createElement('div')
   el.id = '__i18n-kit-overlay__'
@@ -911,10 +921,23 @@ function __ik_mountOverlay() {
   createApp(DevOverlay, { uiUrl: ${uiUrlJson}, iframeWidth: ${JSON.stringify(iframeWidth)} }).mount(el)
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', __ik_mountOverlay)
-} else {
-  __ik_mountOverlay()
+if (__ik_isBrowser) {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', __ik_mountOverlay)
+  } else {
+    __ik_mountOverlay()
+  }
 }
 `
+}
+
+function buildDevOverlayCode(uiUrl: string, overlayIndexPath: string, iframeWidth: string): string {
+  let overlayContent: string
+  try {
+    overlayContent = readFileSync(overlayIndexPath, 'utf-8')
+  } catch {
+    return `console.error('[vue-i18n-kit] dev overlay bundle not found: ${overlayIndexPath.replace(/\\/g, '/')}')`
+  }
+
+  return renderDevOverlayModule(overlayContent, uiUrl, iframeWidth)
 }

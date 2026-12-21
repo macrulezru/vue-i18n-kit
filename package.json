@@ -36,6 +36,11 @@
       "types": "./dist/config/index.d.ts",
       "import": "./dist/config/index.mjs",
       "require": "./dist/config/index.js"
+    },
+    "./nuxt": {
+      "types": "./dist/nuxt/module.d.ts",
+      "import": "./dist/nuxt/module.mjs",
+      "require": "./dist/nuxt/module.js"
     }
   },
   "files": [
@@ -61,10 +66,14 @@
   "peerDependencies": {
     "vite": ">=5.0.0",
     "vue": "^3.3.0",
-    "vue-i18n": "^11.0.0"
+    "vue-i18n": "^11.0.0",
+    "nuxt": ">=3.0.0"
   },
   "peerDependenciesMeta": {
     "vite": {
+      "optional": true
+    },
+    "nuxt": {
       "optional": true
     }
   },
@@ -88,6 +97,7 @@
     "vue-i18n",
     "lazy-loading",
     "vite-plugin",
+    "nuxt",
     "cli",
     "typescript"
   ],

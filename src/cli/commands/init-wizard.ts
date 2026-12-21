@@ -4,7 +4,7 @@ import {
 } from '@clack/prompts'
 import { existsSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve, dirname } from 'node:path'
-import { discoverLocales, updateConfig, updateDevPlugin, findProjectConfig, type DiscoveredLocale } from './auto-config.js'
+import { discoverLocales, updateConfig, updateDevPlugin, updateNuxtModule, findProjectConfig, type DiscoveredLocale } from './auto-config.js'
 import {
   readConfig, writeConfig, backupFile,
   buildLegacyLocalesConfig, CONFIG_FILENAME,
@@ -323,6 +323,7 @@ async function runWizardFlow(
   const projectConfig = findProjectConfig(cwd)
   let addPlugin = false
   let addDevPlugin = false
+  let addNuxtModule = false
 
   if (projectConfig) {
     const kindLabel = projectConfig.kind === 'nuxt' ? 'nuxt.config.ts' : 'vite.config.ts'
@@ -342,7 +343,9 @@ async function runWizardFlow(
       addPlugin = integrate as boolean
     }
 
-    // vueI18nDevPlugin (Vite only — enables in-context translation editor)
+    // In-context translation editor.
+    // Vite apps get vueI18nDevPlugin. Nuxt apps get the vue-i18n-kit/nuxt module,
+    // which registers I18nInspect on the Nuxt app and mounts the overlay.
     if (projectConfig.kind === 'vite') {
       const alreadyHasDevPlugin = configContent.includes('vueI18nDevPlugin(')
       if (alreadyHasDevPlugin) {
@@ -355,6 +358,15 @@ async function runWizardFlow(
         abortIfCancel(integrateEditor)
         addDevPlugin = integrateEditor as boolean
       }
+    } else if (configContent.includes('vue-i18n-kit/nuxt')) {
+      log.info(`${kindLabel} already contains vue-i18n-kit/nuxt — skipping.`)
+    } else {
+      const integrateEditor = await confirm({
+        message: `Add vue-i18n-kit/nuxt (in-context translation editor) to ${kindLabel}?`,
+        initialValue: true,
+      })
+      abortIfCancel(integrateEditor)
+      addNuxtModule = integrateEditor as boolean
     }
   }
 
@@ -491,13 +503,16 @@ async function runWizardFlow(
     }
 
     // vite / nuxt config
-    if ((addPlugin || addDevPlugin) && projectConfig) {
+    if ((addPlugin || addDevPlugin || addNuxtModule) && projectConfig) {
       backupFile(projectConfig.path)
       if (addPlugin) {
         updateConfig(projectConfig.path, projectConfig.kind, toDiscoveredLocales(cwd, newLocales))
       }
       if (addDevPlugin) {
         updateDevPlugin(projectConfig.path, projectConfig.kind)
+      }
+      if (addNuxtModule) {
+        updateNuxtModule(projectConfig.path)
       }
       written.push(relative(cwd, projectConfig.path).replace(/\\/g, '/'))
     }

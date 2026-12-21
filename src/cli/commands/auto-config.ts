@@ -500,6 +500,50 @@ export function updateConfig(configPath: string, kind: ConfigKind, locales: Disc
 }
 
 /**
+ * Adds `vue-i18n-kit/nuxt` to `modules` in nuxt.config.
+ * The module registers the in-context editor; a bare `vueI18nDevPlugin()`
+ * entry is not enough in Nuxt because HTML is rendered by Nitro.
+ * No-ops if the module is already listed.
+ */
+export function updateNuxtModule(configPath: string): void {
+  let content = readFileSync(configPath, 'utf-8')
+  if (content.includes('vue-i18n-kit/nuxt')) return
+
+  const modulesMatch = content.match(/modules\s*:\s*\[/)
+  if (modulesMatch && modulesMatch.index !== undefined) {
+    const bracketIdx = modulesMatch.index + modulesMatch[0].length - 1
+    const closeBracketIdx = findMatchingClose(content, bracketIdx)
+    if (closeBracketIdx === -1) {
+      console.warn('[vue-i18n-kit] Could not parse modules array — add vue-i18n-kit/nuxt manually')
+      return
+    }
+    let insertPos = closeBracketIdx
+    while (insertPos > 0 && content[insertPos - 1] !== '\n') insertPos--
+    const indentMatch = content.slice(insertPos, closeBracketIdx).match(/^\s*/)
+    const indent = indentMatch?.[0] || '    '
+    content = content.slice(0, insertPos) + `${indent}'vue-i18n-kit/nuxt',\n` + content.slice(insertPos)
+  } else {
+    const nuxtConfigMatch = content.match(/defineNuxtConfig\s*\(/)
+    if (!nuxtConfigMatch || nuxtConfigMatch.index === undefined) {
+      console.warn('[vue-i18n-kit] Could not find defineNuxtConfig — add vue-i18n-kit/nuxt manually')
+      return
+    }
+    const nuxtOpenIdx = content.indexOf('(', nuxtConfigMatch.index + nuxtConfigMatch[0].length - 1)
+    const nuxtInnerIdx = content.indexOf('{', nuxtOpenIdx)
+    if (nuxtInnerIdx === -1) {
+      console.warn('[vue-i18n-kit] Could not parse defineNuxtConfig — add vue-i18n-kit/nuxt manually')
+      return
+    }
+    content =
+      content.slice(0, nuxtInnerIdx + 1) +
+      `\n  modules: ['vue-i18n-kit/nuxt'],` +
+      content.slice(nuxtInnerIdx + 1)
+  }
+
+  writeFileSync(configPath, content, 'utf-8')
+}
+
+/**
  * Adds `vueI18nDevPlugin()` to the vite/nuxt config.
  * - Merges the import into an existing `vue-i18n-kit/vite` import, or adds a new one.
  * - Inserts the plugin call at the end of the plugins array.
