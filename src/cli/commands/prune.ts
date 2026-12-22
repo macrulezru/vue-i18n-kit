@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path'
 import { buildEntriesMap } from '../../utils/scanner.js'
 import { matchesAnyPattern } from '../../utils/sort.js'
 import { readConfig, getLockedKeys } from '../../config/index.js'
+import { readDictionary, resolveDictionaryConfig, deleteSplitKey } from '../../utils/dictionary.js'
 
 export interface PruneOptions {
   /** Locales directory */
@@ -64,7 +65,8 @@ export function runPrune(options: PruneOptions): void {
     ...lockedPatterns,
   ]
 
-  if (!existsSync(dir)) {
+  const preview = resolveDictionaryConfig(cwd, config)
+  if (preview.mode === 'flat' && !existsSync(dir)) {
     console.error(`✗ Locales directory not found: ${dir}`)
     process.exit(1)
   }
@@ -90,23 +92,15 @@ export function runPrune(options: PruneOptions): void {
   if (ignorePatterns.length) console.log(`Ignoring patterns: ${ignorePatterns.join(', ')}`)
   console.log()
 
-  const files = readdirSync(dir).filter(f => f.endsWith('.json'))
-  if (!files.length) { console.log('No locale files found.'); return }
+  const resolved = resolveDictionaryConfig(cwd, config)
+  const dictionary = readDictionary(cwd, config)
+  const localeCodes = Object.keys(dictionary.locales)
+  if (!localeCodes.length) { console.log('No locale files found.'); return }
 
   let totalRemoved = 0
 
-  for (const file of files) {
-    const code = file.slice(0, -5)
-    const filePath = join(dir, file)
-
-    let data: Record<string, unknown>
-    try {
-      data = JSON.parse(readFileSync(filePath, 'utf-8')) as Record<string, unknown>
-    } catch {
-      console.error(`  ✗ Failed to parse ${file}, skipping`)
-      continue
-    }
-
+  for (const code of localeCodes) {
+    const data = dictionary.locales[code] ?? {}
     const allKeys = flattenKeys(data)
     const toRemove = allKeys.filter(k =>
       !usedKeys.has(k) && (ignorePatterns.length === 0 || !matchesAnyPattern(k, ignorePatterns))
@@ -122,9 +116,15 @@ export function runPrune(options: PruneOptions): void {
     for (const k of toRemove) console.log(`      - ${k}`)
 
     if (!dry) {
-      for (const k of toRemove) deleteNestedKey(data, k)
-      removeEmptyObjects(data)
-      writeFileSync(filePath, JSON.stringify(data, null, 2) + '\n', 'utf-8')
+      if (resolved.mode === 'split') {
+        for (const k of toRemove) deleteSplitKey(cwd, config, code, k)
+      } else {
+        const filePath = join(dir, `${code}.json`)
+        const next = JSON.parse(JSON.stringify(data)) as Record<string, unknown>
+        for (const k of toRemove) deleteNestedKey(next, k)
+        removeEmptyObjects(next)
+        writeFileSync(filePath, JSON.stringify(next, null, 2) + '\n', 'utf-8')
+      }
     }
   }
 

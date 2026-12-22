@@ -28,6 +28,9 @@ export interface LocaleConfig {
   lockedKeys?: string[]
   memoryEnabled?: boolean
   namespacesMode?: boolean
+  dictionary?: 'flat' | 'split'
+  packages?: Record<string, string[]>
+  keyPackages?: Record<string, string>
 }
 
 export interface MemorySuggestion {
@@ -71,11 +74,12 @@ export async function saveLocaleValue(
   key: string,
   value: string,
   revision?: string,
+  namespace?: string,
 ): Promise<{ revision: string }> {
   const res = await fetch(`/api/locale/${encodeURIComponent(code)}/value`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ key, value, revision }),
+    body: JSON.stringify({ key, value, revision, namespace }),
   })
   if (res.status === 409) {
     throw new Error('Locale file changed since it was loaded')
@@ -92,11 +96,11 @@ export async function fetchEntries(): Promise<LocaleEntries> {
   return res.ok ? res.json() : {}
 }
 
-export async function createKey(key: string, values: Record<string, string>): Promise<void> {
+export async function createKey(key: string, values: Record<string, string>, namespace?: string): Promise<void> {
   await fetch('/api/key', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ key, values }),
+    body: JSON.stringify({ key, values, namespace }),
   })
 }
 

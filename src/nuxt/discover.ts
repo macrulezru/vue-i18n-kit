@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { resolveDictionaryConfig } from '../utils/dictionary'
 
 export interface NuxtLocaleFile {
   code: string
-  /** Absolute path to the locale JSON file. */
+  /** Absolute path to the locale JSON file. Empty in split mode. */
   file: string
   meta?: Record<string, unknown>
 }
@@ -12,11 +13,16 @@ export interface DiscoveredNuxtLocales {
   localesDir: string
   defaultLocale: string
   locales: NuxtLocaleFile[]
+  dictionary: 'flat' | 'split'
+  splitDir: string
 }
 
 interface KitConfig {
   localesDir?: string
-  locales?: Array<{ code: string; path: string; meta?: Record<string, unknown> }>
+  dictionary?: 'flat' | 'split'
+  namespaces?: boolean
+  splitDir?: string
+  locales?: Array<{ code: string; path?: string; meta?: Record<string, unknown> }>
 }
 
 /**
@@ -29,20 +35,54 @@ export function discoverNuxtLocales(rootDir: string, localesDirOption?: string):
     ?? config?.localesDir
     ?? (existsSync(join(rootDir, 'locales')) ? 'locales' : 'src/locales')
 
+  const resolved = resolveDictionaryConfig(rootDir, {
+    ...(config ?? {}),
+    localesDir,
+    locales: (config?.locales ?? []).map((locale) => ({
+      code: locale.code,
+      path: locale.path,
+      meta: { display: locale.code, ...(locale.meta ?? {}) },
+      createdAt: '',
+      updatedAt: '',
+    })),
+  })
+
+  if (resolved.mode === 'split') {
+    const codes = (config?.locales ?? []).map((locale) => locale.code).filter(Boolean)
+    const discoveredCodes = codes.length
+      ? codes
+      : (existsSync(resolved.splitDir)
+        ? readdirSync(resolved.splitDir).filter((name) => existsSync(join(resolved.splitDir, name)))
+        : [])
+    const locales = discoveredCodes.map((code) => ({
+      code,
+      file: '',
+      meta: config?.locales?.find((locale) => locale.code === code)?.meta,
+    }))
+    const defaultLocale = locales[0]?.code ?? 'en'
+    return {
+      localesDir,
+      defaultLocale,
+      locales,
+      dictionary: 'split',
+      splitDir: resolved.splitDir,
+    }
+  }
+
   const fromConfig = (config?.locales ?? [])
     .filter((locale) => locale.code && locale.path)
     .map((locale) => ({
       code: locale.code,
-      file: resolve(rootDir, locale.path),
+      file: resolve(rootDir, locale.path as string),
       meta: locale.meta,
     }))
     .filter((locale) => existsSync(locale.file))
 
   const locales = fromConfig.length > 0 ? fromConfig : scanLocaleDir(rootDir, localesDir)
   const codes = locales.map((locale) => locale.code)
-  const defaultLocale = codes.includes('en') ? 'en' : (codes[0] ?? 'en')
+  const defaultLocale = codes[0] ?? 'en'
 
-  return { localesDir, defaultLocale, locales }
+  return { localesDir, defaultLocale, locales, dictionary: 'flat', splitDir: resolved.splitDir }
 }
 
 function readKitConfig(rootDir: string): KitConfig | null {

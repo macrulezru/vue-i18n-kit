@@ -25,6 +25,8 @@ const props = defineProps<{
   memoryEnabled?: boolean
   namespacesMode?: boolean
   inheritedKeys?: Record<string, string[]>
+  packageNames?: string[]
+  keyPackages?: Record<string, string>
 }>()
 
 const emit = defineEmits<{
@@ -48,6 +50,7 @@ const density = usePersisted<'compact' | 'default' | 'relaxed'>('i18nkit:density
 const activeNamespace = ref<string | null>(null)
 
 const topNamespaces = computed(() => {
+  if (props.packageNames?.length) return [...props.packageNames].sort()
   const seen = new Set<string>()
   for (const key of props.keys) {
     const dot = key.indexOf('.')
@@ -198,7 +201,11 @@ function keyPassesFilters(key: string): boolean {
   // Namespace filter
   if (activeNamespace.value) {
     const ns = activeNamespace.value
-    if (key !== ns && !key.startsWith(ns + '.')) return false
+    if (props.keyPackages && Object.keys(props.keyPackages).length) {
+      if (props.keyPackages[key] !== ns) return false
+    } else if (key !== ns && !key.startsWith(ns + '.')) {
+      return false
+    }
   }
   const q = search.value.toLowerCase()
   if (q) {

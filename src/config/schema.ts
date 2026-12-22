@@ -16,8 +16,12 @@ export interface LocaleMeta {
 export interface LocaleConfig {
   /** BCP 47 locale code: 'en', 'ru', 'zh-CN', etc. */
   code: string
-  /** Path to the locale JSON file, relative to project root */
-  path: string
+  /**
+   * Path to the locale JSON file, relative to project root.
+   * Required in `flat` mode. Optional in `split` mode, where it is only
+   * used as the destination of a flat export.
+   */
+  path?: string
   meta: LocaleMeta
   createdAt: string
   updatedAt: string
@@ -113,9 +117,38 @@ export interface I18nKitConfig {
     }
   }
   /**
+   * Dictionary source.
+   * - `"flat"` — one JSON file per locale (0.5.0 default)
+   * - `"split"` — `splitDir/<code>/*.json` packages
+   *
+   * When omitted, the kit detects the mode from files on disk.
+   * `namespaces: true` without `dictionary` means `"split"`.
+   */
+  dictionary?: 'flat' | 'split'
+  /**
+   * Root of split packages. Defaults to `<localesDir>/split`.
+   */
+  splitDir?: string
+  /**
+   * Packages loaded on `setLocale`. When omitted in split mode, every
+   * package loads eagerly (same as `eagerNamespaces === undefined` at runtime).
+   */
+  eagerNamespaces?: string[]
+  /**
+   * Package ids that hold several top-level keys (for example `chrome`).
+   * Auto-detected when omitted.
+   */
+  compositeNamespaces?: string[]
+  /**
+   * Optional route → namespace map consumed by the Nuxt module.
+   * Exact path or prefix (`/constructor` also matches `/constructor/new`).
+   */
+  routeNamespaces?: Record<string, string[]> | false
+  /**
    * Enable namespace mode: treat top-level JSON keys as namespaces.
    * - CLI: `vue-i18n-kit split` / `vue-i18n-kit merge-ns`
    * - Editor: shows a namespace filter bar above the key table.
+   * Synonym: `true` without `dictionary` selects `"dictionary": "split"`.
    * @default false
    */
   namespaces?: boolean

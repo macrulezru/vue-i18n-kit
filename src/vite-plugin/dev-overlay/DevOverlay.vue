@@ -156,7 +156,11 @@ async function saveAll(): Promise<void> {
         const res = await fetch(`${props.uiUrl}/api/locale/${encodeURIComponent(l.code)}/value`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ key: editKey.value, value: draftValues.value[l.code] }),
+          body: JSON.stringify({
+            key: editKey.value,
+            value: draftValues.value[l.code],
+            namespace: editKey.value.includes('.') ? editKey.value.slice(0, editKey.value.indexOf('.')) : '_root',
+          }),
         })
         if (!res.ok) {
           const text = await res.text()

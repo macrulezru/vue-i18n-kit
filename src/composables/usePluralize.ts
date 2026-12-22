@@ -82,10 +82,33 @@ const ICU_FORM_RE = /(\w+)\s*\{([^{}]*)\}/g
  * The `Intl.PluralRules` instance is cached per locale via `computed` and reused
  * until the locale changes.
  */
+/** Standalone ICU plural helper used by `usePluralize` and `service.tm`. */
+export function pluralizeIcuForLocale(locale: string, vars: PluralVars, template: string): string {
+  const rules = new Intl.PluralRules(locale)
+  let result = template.replace(
+    ICU_PLURAL_RE,
+    (_match, varName: string, formsStr: string) => {
+      const count = Number(vars[varName] ?? 0)
+      const category = rules.select(count) as string
+      const formMap: Record<string, string> = {}
+      ICU_FORM_RE.lastIndex = 0
+      let m: RegExpExecArray | null
+      while ((m = ICU_FORM_RE.exec(formsStr)) !== null) {
+        formMap[m[1]] = m[2]
+      }
+      const text = formMap[category] ?? formMap['other'] ?? ''
+      return text.replaceAll('#', String(count))
+    },
+  )
+  result = result.replace(/\{(\w+)\}/g, (_match, varName: string) => {
+    return varName in vars ? String(vars[varName]) : `{${varName}}`
+  })
+  return result
+}
+
 export function usePluralize(): UsePluralizeReturn {
   const { locale } = useI18n() as { locale: Ref<string> }
 
-  // Cached per-locale — a new instance is created only when the locale changes
   const rules: ComputedRef<Intl.PluralRules> = computed(
     () => new Intl.PluralRules(locale.value),
   )
@@ -95,33 +118,7 @@ export function usePluralize(): UsePluralizeReturn {
   }
 
   function pluralizeIcu(vars: PluralVars, template: string): string {
-    // Step 1 — resolve all {varName, plural, …} constructs
-    let result = template.replace(
-      ICU_PLURAL_RE,
-      (_match, varName: string, formsStr: string) => {
-        const count = Number(vars[varName] ?? 0)
-        const category = rules.value.select(count) as string
-
-        // Parse individual forms from the matched segment
-        const formMap: Record<string, string> = {}
-        ICU_FORM_RE.lastIndex = 0
-        let m: RegExpExecArray | null
-        while ((m = ICU_FORM_RE.exec(formsStr)) !== null) {
-          formMap[m[1]] = m[2]
-        }
-
-        // `#` is the ICU placeholder for the numeric value inside a plural form
-        const text = formMap[category] ?? formMap['other'] ?? ''
-        return text.replaceAll('#', String(count))
-      },
-    )
-
-    // Step 2 — replace remaining {varName} placeholders
-    result = result.replace(/\{(\w+)\}/g, (_match, varName: string) => {
-      return varName in vars ? String(vars[varName]) : `{${varName}}`
-    })
-
-    return result
+    return pluralizeIcuForLocale(locale.value, vars, template)
   }
 
   return { pluralizeIcu, pluralCategory }

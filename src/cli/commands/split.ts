@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readConfig } from '../../config/index.js'
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
+import { classifyNamespaceFile, isPlainObject, wrapNamespaceFile } from '../../utils/namespaceFormat.js'
+import { resolveSplitDir } from '../../utils/dictionary.js'
 
 function flattenKeys(obj: Record<string, unknown>, prefix = ''): Record<string, string> {
   const result: Record<string, string> = {}
@@ -15,29 +15,19 @@ function flattenKeys(obj: Record<string, unknown>, prefix = ''): Record<string, 
   return result
 }
 
-function setNested(obj: Record<string, unknown>, path: string, value: string): void {
-  const parts = path.split('.')
-  let cur = obj
-  for (let i = 0; i < parts.length - 1; i++) {
-    if (typeof cur[parts[i]] !== 'object' || cur[parts[i]] === null) cur[parts[i]] = {}
-    cur = cur[parts[i]] as Record<string, unknown>
-  }
-  cur[parts[parts.length - 1]] = value
-}
-
-// ── Main ──────────────────────────────────────────────────────────────────────
-
 export function runSplit(options: {
   dir?: string
   out?: string
   dry?: boolean
+  keepExtra?: boolean
   cwd?: string
 }): void {
   const cwd = options.cwd ?? process.cwd()
   const config = readConfig(cwd)
   const dir = options.dir ?? config?.localesDir ?? 'src/locales'
-  const out = options.out ?? `${dir}/split`
+  const out = options.out ?? (config ? resolveSplitDir(cwd, config, dir).replace(cwd + '/', '') : `${dir}/split`)
   const dry = options.dry ?? false
+  const keepExtra = options.keepExtra ?? false
 
   const absDir = resolve(cwd, dir)
   const absOut = resolve(cwd, out)
@@ -60,17 +50,13 @@ export function runSplit(options: {
     const code = file.replace(/\.json$/, '')
     const raw = JSON.parse(readFileSync(join(absDir, file), 'utf-8')) as Record<string, unknown>
 
-    // Group by top-level key (namespace)
     const namespaces = new Map<string, Record<string, unknown>>()
     for (const [topKey, value] of Object.entries(raw)) {
-      const ns = topKey
-      // Each top-level key becomes a namespace; its value may be nested or a string
       if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-        namespaces.set(ns, value as Record<string, unknown>)
+        namespaces.set(topKey, wrapNamespaceFile(topKey, value as Record<string, unknown>))
       } else {
-        // Flat value — put under a special "_root" namespace
         const root = namespaces.get('_root') ?? {}
-        root[ns] = value
+        root[topKey] = value
         namespaces.set('_root', root)
       }
     }
@@ -78,17 +64,47 @@ export function runSplit(options: {
     const localeOut = join(absOut, code)
     if (!dry) mkdirSync(localeOut, { recursive: true })
 
+    const existing = existsSync(localeOut)
+      ? readdirSync(localeOut).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5))
+      : []
+
     for (const [ns, content] of namespaces) {
       const nsFile = join(localeOut, `${ns}.json`)
       const nsRel  = `${out}/${code}/${ns}.json`
+      if (keepExtra && existsSync(nsFile)) {
+        try {
+          const current = JSON.parse(readFileSync(nsFile, 'utf-8')) as unknown
+          const siblings = new Set(existing)
+          if (isPlainObject(current) && classifyNamespaceFile(ns, current, siblings, config?.compositeNamespaces ?? []) === 'composite') {
+            console.log(`  ○  keep composite ${nsRel}`)
+            totalNs++
+            continue
+          }
+        } catch { /* rewrite broken files */ }
+      }
       if (dry) {
-        console.log(`  [dry] would write ${nsRel}  (${Object.keys(flattenKeys(content)).length} keys)`)
+        const inner = ns === '_root' ? content : (content[ns] as Record<string, unknown>)
+        console.log(`  [dry] would write ${nsRel}  (${Object.keys(flattenKeys(inner ?? content)).length} keys)`)
       } else {
         writeFileSync(nsFile, JSON.stringify(content, null, 2) + '\n', 'utf-8')
         console.log(`  ✓  ${nsRel}`)
       }
       totalNs++
     }
+
+    if (!keepExtra && !dry) {
+      for (const ns of existing) {
+        if (!namespaces.has(ns)) {
+          unlinkSync(join(localeOut, `${ns}.json`))
+          console.log(`  –  removed extra ${out}/${code}/${ns}.json`)
+        }
+      }
+    } else if (keepExtra) {
+      for (const ns of existing) {
+        if (!namespaces.has(ns)) console.log(`  ○  keep extra ${out}/${code}/${ns}.json`)
+      }
+    }
+
     totalFiles++
   }
 

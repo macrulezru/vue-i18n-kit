@@ -1,9 +1,9 @@
-import { readdirSync, readFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync } from 'node:fs'
 import { compareLocales } from '../../utils/localeKeys.js'
 import { mergeMessages } from '../../utils/mergeMessages.js'
 import { findLocaleRuleIssues } from '../../utils/localeRules.js'
 import { readConfig, resolveExtendsDir, readBaseLocales } from '../../config/index.js'
+import { readDictionary, resolveDictionaryConfig } from '../../utils/dictionary.js'
 
 export interface CheckOptions {
   dir: string
@@ -12,34 +12,32 @@ export interface CheckOptions {
 }
 
 export function runCheck(options: CheckOptions): void {
-  const { dir, fail } = options
+  const { fail } = options
+  const cwd = process.cwd()
+  const kit = readConfig(cwd)
+  const resolved = resolveDictionaryConfig(cwd, kit ?? { localesDir: options.dir, locales: [] })
 
-  if (!existsSync(dir)) {
-    console.error(`✗ Directory not found: ${dir}`)
+  if (resolved.mode === 'flat' && !existsSync(options.dir) && !existsSync(resolved.localesDir)) {
+    console.error(`✗ Directory not found: ${options.dir}`)
     process.exit(1)
   }
 
-  const files = readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .sort()
+  const dictionary = readDictionary(cwd, kit ?? {
+    localesDir: options.dir,
+    locales: [],
+    dictionary: resolved.mode,
+  })
 
-  if (files.length < 2) {
-    console.log('Nothing to check — fewer than 2 locale files found.')
+  const locales = { ...dictionary.locales }
+  const localeNames = Object.keys(locales).sort()
+
+  if (localeNames.length === 0) {
+    console.log('Nothing to check — no locale dictionaries found.')
+    if (fail && dictionary.formatIssues.length) process.exit(1)
     return
   }
 
-  const locales: Record<string, Record<string, unknown>> = {}
-  for (const file of files) {
-    const locale = file.slice(0, -5)
-    try {
-      locales[locale] = JSON.parse(readFileSync(join(dir, file), 'utf-8')) as Record<string, unknown>
-    } catch {
-      console.error(`✗ Failed to parse: ${file}`)
-    }
-  }
-
-  const kit = readConfig(process.cwd())
-  const extendsDir = kit ? resolveExtendsDir(process.cwd(), kit) : null
+  const extendsDir = kit ? resolveExtendsDir(cwd, kit) : null
   if (extendsDir) {
     const baseLocales = readBaseLocales(extendsDir)
     for (const [code, messages] of Object.entries(locales)) {
@@ -47,7 +45,7 @@ export function runCheck(options: CheckOptions): void {
     }
   }
 
-  const refLocale = options.defaultLocale ?? files[0].slice(0, -5)
+  const refLocale = options.defaultLocale ?? localeNames[0]
   const reference = locales[refLocale]
 
   if (!reference) {
@@ -60,12 +58,24 @@ export function runCheck(options: CheckOptions): void {
     if (name !== refLocale) others[name] = msgs
   }
 
-  const mismatches = compareLocales(reference, others)
+  const mismatches = localeNames.length >= 2 ? compareLocales(reference, others) : []
   const ruleIssues = findLocaleRuleIssues(locales, refLocale, kit?.rules ?? {})
+  const formatIssues = dictionary.formatIssues
 
-  if (mismatches.length === 0 && ruleIssues.length === 0) {
-    console.log(`✓ All locales are complete (reference: ${refLocale})`)
+  if (mismatches.length === 0 && ruleIssues.length === 0 && formatIssues.length === 0) {
+    if (localeNames.length < 2) {
+      console.log(`✓ Locale "${refLocale}" passed format and rule checks`)
+    } else {
+      console.log(`✓ All locales are complete (reference: ${refLocale})`)
+    }
     return
+  }
+
+  if (formatIssues.length) {
+    process.stderr.write(`\n✗ Package format errors (${formatIssues.length}):\n`)
+    for (const issue of formatIssues) {
+      process.stderr.write(`  ${issue.file}: ${issue.message}\n`)
+    }
   }
 
   if (mismatches.length) {
@@ -92,5 +102,5 @@ export function runCheck(options: CheckOptions): void {
 
   process.stderr.write('\n')
 
-  if (fail && mismatches.length) process.exit(1)
+  if (fail && (mismatches.length || formatIssues.length)) process.exit(1)
 }

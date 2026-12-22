@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { sortObjectKeys, matchesAnyPattern } from '../../utils/sort.js'
 import { readConfig, getLockedKeys } from '../../config/index.js'
+import { readDictionary, resolveDictionaryConfig, writeSplitLocaleMessages, localeFilePath } from '../../utils/dictionary.js'
 
 export interface MergeOptions {
   /** Source JSON file to merge from */
@@ -74,14 +75,18 @@ export function runMerge(options: MergeOptions): void {
     process.exit(1)
   }
 
-  if (!existsSync(dir)) {
+  const preview = resolveDictionaryConfig(process.cwd(), config)
+  if (preview.mode === 'flat' && !existsSync(dir)) {
     console.error(`✗ Locales directory not found: ${dir}`)
     process.exit(1)
   }
 
+  const cwd = process.cwd()
+  const resolved = resolveDictionaryConfig(cwd, config)
+  const dictionary = readDictionary(cwd, config)
   const targets = locale
-    ? [`${locale}.json`]
-    : readdirSync(dir).filter(f => f.endsWith('.json'))
+    ? [locale]
+    : Object.keys(dictionary.locales)
 
   if (!targets.length) {
     console.log('Nothing to merge — no locale files found.')
@@ -90,20 +95,8 @@ export function runMerge(options: MergeOptions): void {
 
   let anyChanged = false
 
-  for (const file of targets) {
-    const filePath = join(dir, file)
-    const code = file.slice(0, -5)
-
-    let target: Record<string, unknown> = {}
-    if (existsSync(filePath)) {
-      try {
-        target = JSON.parse(readFileSync(filePath, 'utf-8')) as Record<string, unknown>
-      } catch {
-        console.error(`  ✗ Failed to parse ${file}, skipping`)
-        continue
-      }
-    }
-
+  for (const code of targets) {
+    const target = dictionary.locales[code] ?? {}
     const { merged, added, skipped } = deepMerge(target, sourceData, overwrite, lockedPatterns)
 
     if (added === 0 && skipped === 0) {
@@ -117,7 +110,8 @@ export function runMerge(options: MergeOptions): void {
 
     if (!dry) {
       const result = noSort ? merged : sortObjectKeys(merged)
-      writeFileSync(filePath, JSON.stringify(result, null, 2) + '\n', 'utf-8')
+      if (resolved.mode === 'split') writeSplitLocaleMessages(cwd, config, code, result)
+      else writeFileSync(localeFilePath(cwd, config, code), JSON.stringify(result, null, 2) + '\n', 'utf-8')
     }
   }
 

@@ -12,6 +12,8 @@ export interface I18nKitState {
   loadedLocales: Set<string>
   /** locale code → Set of loaded namespace names */
   loadedNamespaces: Map<string, Set<string>>
+  /** locale code → flattened key path → package that last wrote the scalar */
+  namespaceKeyOwners: Map<string, Map<string, string>>
   storageKey: string
   /** Subscribers notified after every successful locale switch */
   localeChangeCallbacks: Set<(lang: string) => void>

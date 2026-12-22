@@ -44,6 +44,10 @@ const staleKeys       = ref<string[]>([])
 const staleTracking   = ref(false)
 const memoryEnabled   = ref(true)
 const namespacesMode  = ref(false)
+const packageNames    = ref<string[]>([])
+const keyPackages     = ref<Record<string, string>>({})
+const dictionaryMode  = ref<'flat' | 'split'>('flat')
+const newKeyNamespace = ref('')
 const inheritedKeys   = ref<Record<string, string[]>>({})
 
 // Auto-save indicator
@@ -216,7 +220,7 @@ async function applyTranslation(code: string, key: string, value: string, pushUn
   setNestedValue(rawLocaleData.value[code], key, value)
   isSaving.value++
   try {
-    await saveLocaleValue(code, key, value)
+    await saveLocaleValue(code, key, value, undefined, keyPackages.value[key])
     lastSaved.value = new Date()
   } catch (e: unknown) {
     toast(e instanceof Error ? e.message : 'Save failed', 'error')
@@ -241,8 +245,15 @@ const newKeyPath   = ref('')
 const newKeyValues = ref<Record<string, string>>({})
 const createError  = ref('')
 
+function inferNamespace(key: string): string {
+  if (keyPackages.value[key]) return keyPackages.value[key]
+  if (!key.includes('.')) return '_root'
+  return key.slice(0, key.indexOf('.'))
+}
+
 function openCreateDialog(prefill = '') {
   newKeyPath.value   = prefill
+  newKeyNamespace.value = inferNamespace(prefill)
   newKeyValues.value = Object.fromEntries(locales.value.map(l => [l.code, '']))
   createError.value  = ''
   showCreateDialog.value = true
@@ -257,8 +268,12 @@ async function submitCreateKey() {
   if (!key) { createError.value = 'Key path is required.'; return }
   if (!/^[a-zA-Z0-9_][\w.]*$/.test(key)) { createError.value = 'Invalid format. Use letters, numbers, underscores, dots.'; return }
   if (allKeys.value.includes(key)) { createError.value = `Key "${key}" already exists.`; return }
+  if (dictionaryMode.value === 'split' && !newKeyNamespace.value) {
+    createError.value = 'Choose a package for the new key.'
+    return
+  }
 
-  await createKey(key, newKeyValues.value)
+  await createKey(key, newKeyValues.value, newKeyNamespace.value || undefined)
   for (const locale of locales.value) {
     const val = newKeyValues.value[locale.code] ?? ''
     localeData.value = { ...localeData.value, [locale.code]: { ...localeData.value[locale.code], [key]: val } }
@@ -767,6 +782,9 @@ onMounted(async () => {
   lockedKeys.value   = config.lockedKeys ?? []
   memoryEnabled.value  = config.memoryEnabled !== false
   namespacesMode.value = config.namespacesMode ?? false
+  dictionaryMode.value = config.dictionary ?? 'flat'
+  packageNames.value = config.packages?.[config.locales[0]?.code ?? ''] ?? []
+  keyPackages.value = config.keyPackages ?? {}
   if (!referenceLocale.value) referenceLocale.value = config.locales[0]?.code ?? ''
 
   await Promise.all(config.locales.map(async locale => {
@@ -1058,6 +1076,8 @@ onMounted(async () => {
       :rules="configRules"
       :memory-enabled="memoryEnabled"
       :namespaces-mode="namespacesMode"
+      :package-names="packageNames"
+      :key-packages="keyPackages"
       :inherited-keys="inheritedKeys"
       @save="(c, k, v) => applyTranslation(c, k, v)"
       @delete-key="handleDeleteKey"
@@ -1085,7 +1105,14 @@ onMounted(async () => {
           <p class="dialog-title">New translation key</p>
         </div>
         <label class="field-label">Key path</label>
-        <input v-model="newKeyPath" class="field-input" placeholder="e.g. buttons.submit" @keydown.enter="submitCreateKey" @keydown.esc="showCreateDialog = false" />
+        <input v-model="newKeyPath" class="field-input" placeholder="e.g. buttons.submit" @keydown.enter="submitCreateKey" @keydown.esc="showCreateDialog = false" @input="newKeyNamespace = inferNamespace(newKeyPath)" />
+        <template v-if="dictionaryMode === 'split'">
+          <label class="field-label mt">Package</label>
+          <select v-model="newKeyNamespace" class="field-input">
+            <option value="">Select package</option>
+            <option v-for="ns in packageNames" :key="ns" :value="ns">{{ ns }}</option>
+          </select>
+        </template>
         <p v-if="createError" class="field-error"><Icon name="warning" :size="12" />{{ createError }}</p>
         <template v-if="locales.length">
           <label class="field-label mt">Initial values <span class="field-note">(optional)</span></label>

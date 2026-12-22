@@ -2,6 +2,7 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readConfig } from '../../config/index.js'
+import { readDictionary } from '../../utils/dictionary.js'
 
 export interface StaleOptions {
   /** Locales directory */
@@ -31,26 +32,23 @@ export function runStale(options: StaleOptions = {}): void {
   const cwd = process.cwd()
   const config = readConfig(cwd)
 
+  const dictionary = readDictionary(cwd, config)
   const dir = resolve(cwd, options.dir ?? config?.localesDir ?? 'src/locales')
-  if (!existsSync(dir)) {
+  if (dictionary.mode === 'flat' && !existsSync(dir)) {
     console.error(`✗ Locales directory not found: ${dir}`)
     process.exit(1)
   }
 
-  // Resolve reference locale
   const refCode = options.locale
     ?? config?.locales[0]?.code
-    ?? readdirSync(dir).filter(f => f.endsWith('.json')).sort()[0]?.slice(0, -5)
+    ?? Object.keys(dictionary.locales)[0]
+    ?? (existsSync(dir) ? readdirSync(dir).filter(f => f.endsWith('.json')).sort()[0]?.slice(0, -5) : undefined)
   if (!refCode) { console.error('✗ No locale files found'); process.exit(1) }
 
-  // Read reference locale
-  const refPath = config?.locales.find(l => l.code === refCode)?.path
-    ? resolve(cwd, config!.locales.find(l => l.code === refCode)!.path)
-    : join(dir, `${refCode}.json`)
+  const reference = dictionary.locales[refCode]
+  if (!reference) { console.error(`✗ Reference locale not found: ${refCode}`); process.exit(1) }
 
-  if (!existsSync(refPath)) { console.error(`✗ Reference locale not found: ${refPath}`); process.exit(1) }
-
-  const refFlat = flattenKeys(JSON.parse(readFileSync(refPath, 'utf-8')) as Record<string, unknown>)
+  const refFlat = flattenKeys(reference)
 
   // Read stored hashes
   const notesPath = join(cwd, 'i18n-kit.notes.json')
@@ -74,9 +72,9 @@ export function runStale(options: StaleOptions = {}): void {
   }
 
   // Count which non-reference locales have this key translated
-  const otherLocales = (config?.locales ?? [])
-    .filter(l => l.code !== refCode)
-    .map(l => ({ code: l.code, flat: flattenKeys(JSON.parse(existsSync(resolve(cwd, l.path)) ? readFileSync(resolve(cwd, l.path), 'utf-8') : '{}') as Record<string, unknown>) }))
+  const otherLocales = Object.keys(dictionary.locales)
+    .filter(code => code !== refCode)
+    .map(code => ({ code, flat: flattenKeys(dictionary.locales[code] ?? {}) }))
 
   console.log(`\n⚠  ${staleKeys.length} stale key${staleKeys.length > 1 ? 's' : ''} (reference value changed):\n`)
   for (const key of staleKeys) {

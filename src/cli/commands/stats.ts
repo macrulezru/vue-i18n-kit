@@ -1,6 +1,7 @@
 import { readFileSync, existsSync, readdirSync, writeFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readConfig } from '../../config/index.js'
+import { readDictionary, resolveDictionaryConfig } from '../../utils/dictionary.js'
 
 export interface StatsOptions {
   /** Output format: 'console' (default) | 'json' | 'html' */
@@ -80,7 +81,7 @@ export function collectStats(cwd: string, dir?: string): StatsReport {
     for (const l of config.locales) {
       localeConfigs.push({
         code: l.code,
-        path: resolve(cwd, l.path),
+        path: resolve(cwd, l.path ?? `${config.localesDir}/${l.code}.json`),
         display: (l.meta?.display as string | undefined) ?? l.code,
         flag: (l.meta?.flag as string | undefined) ?? '',
       })
@@ -93,18 +94,34 @@ export function collectStats(cwd: string, dir?: string): StatsReport {
   }
 
   if (!localeConfigs.length) {
+    const dictionary = readDictionary(cwd, config)
+    for (const code of Object.keys(dictionary.locales)) {
+      localeConfigs.push({ code, path: join(localesDir, `${code}.json`), display: code, flag: '' })
+    }
+  }
+
+  if (!localeConfigs.length) {
     console.error('✗ No locale files found')
     process.exit(1)
   }
+
+  const dictionary = readDictionary(cwd, config)
+  const resolved = resolveDictionaryConfig(cwd, config)
 
   // Read all flattened locales
   const flats: Record<string, Record<string, string>> = {}
   const bytes: Record<string, number> = {}
   for (const l of localeConfigs) {
-    if (!existsSync(l.path)) { flats[l.code] = {}; bytes[l.code] = 0; continue }
-    const raw = readJson<Record<string, unknown>>(l.path) ?? {}
+    const raw = dictionary.locales[l.code] ?? (existsSync(l.path) ? (readJson<Record<string, unknown>>(l.path) ?? {}) : {})
     flats[l.code] = flattenKeys(raw)
-    bytes[l.code] = statSync(l.path).size
+    if (resolved.mode === 'split') {
+      const pack = dictionary.packages[l.code]
+      bytes[l.code] = pack
+        ? Object.values(pack.files).reduce((sum, file) => sum + (existsSync(file) ? statSync(file).size : 0), 0)
+        : 0
+    } else {
+      bytes[l.code] = existsSync(l.path) ? statSync(l.path).size : 0
+    }
   }
 
   // All known keys = union of all locale keys

@@ -1,5 +1,8 @@
-import { readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { readConfig } from '../../config/index.js'
+import { resolveDictionaryConfig, listNamespaceFiles } from '../../utils/dictionary.js'
+import { isPlainObject } from '../../utils/namespaceFormat.js'
 
 export interface AddOptions {
   dir: string
@@ -22,6 +25,34 @@ function clearValues(obj: Record<string, unknown>): Record<string, unknown> {
 export function runAdd(locale: string, options: AddOptions): void {
   const { dir, empty } = options
   const cwd = process.cwd()
+  const config = readConfig(cwd)
+  const resolved = resolveDictionaryConfig(cwd, config ?? { localesDir: dir, locales: [] })
+
+  if (resolved.mode === 'split') {
+    const source = options.from ?? resolved.locales[0]
+    if (!source) {
+      console.error('✗ No reference locale found in split packages')
+      process.exit(1)
+    }
+    const sourceDir = join(resolved.splitDir, source)
+    if (!existsSync(sourceDir)) {
+      console.error(`✗ Source split locale not found: ${relative(cwd, sourceDir)}`)
+      process.exit(1)
+    }
+    const outDir = join(resolved.splitDir, locale)
+    if (existsSync(outDir)) {
+      console.error(`✗ Split locale already exists: ${relative(cwd, outDir)}`)
+      process.exit(1)
+    }
+    mkdirSync(outDir, { recursive: true })
+    for (const ns of listNamespaceFiles(sourceDir)) {
+      const raw = JSON.parse(readFileSync(join(sourceDir, `${ns}.json`), 'utf-8')) as unknown
+      const next = empty && isPlainObject(raw) ? clearValues(raw) : raw
+      writeFileSync(join(outDir, `${ns}.json`), JSON.stringify(next, null, 2) + '\n', 'utf-8')
+    }
+    console.log(`✓ Created ${relative(cwd, outDir)} (from ${source}${empty ? ', empty values' : ''})`)
+    return
+  }
 
   if (!existsSync(dir)) {
     console.error(`✗ Directory not found: ${dir}`)

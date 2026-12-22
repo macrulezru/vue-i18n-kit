@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readConfig } from '../../config/index.js'
+import { readDictionary } from '../../utils/dictionary.js'
 
 export type ExportFormat = 'xliff' | 'po'
 
@@ -105,28 +106,16 @@ export function runExport(options: ExportOptions): void {
   const cwd = process.cwd()
   const config = readConfig(cwd)
   const format: ExportFormat = options.format ?? 'xliff'
-  const dir = resolve(cwd, options.dir ?? config?.localesDir ?? 'src/locales')
+  const dictionary = readDictionary(cwd, config)
 
-  // Resolve target locale path
-  const targetLocalePath = config?.locales.find(l => l.code === options.locale)?.path
-    ? resolve(cwd, config!.locales.find(l => l.code === options.locale)!.path)
-    : join(dir, `${options.locale}.json`)
-
-  if (!existsSync(targetLocalePath)) {
-    console.error(`✗ Locale file not found: ${targetLocalePath}`)
+  if (!dictionary.locales[options.locale]) {
+    console.error(`✗ Locale file not found: ${options.locale}`)
     process.exit(1)
   }
 
-  // Resolve reference/source locale
   const refCode = options.referenceLocale ?? config?.locales[0]?.code ?? options.locale
-  const refPath = config?.locales.find(l => l.code === refCode)?.path
-    ? resolve(cwd, config!.locales.find(l => l.code === refCode)!.path)
-    : join(dir, `${refCode}.json`)
-
-  const sourceFlat = existsSync(refPath)
-    ? flattenKeys(JSON.parse(readFileSync(refPath, 'utf-8')) as Record<string, unknown>)
-    : {}
-  const targetFlat = flattenKeys(JSON.parse(readFileSync(targetLocalePath, 'utf-8')) as Record<string, unknown>)
+  const sourceFlat = flattenKeys(dictionary.locales[refCode] ?? {})
+  const targetFlat = flattenKeys(dictionary.locales[options.locale] ?? {})
 
   // Load notes for context
   const notesPath = join(cwd, 'i18n-kit.notes.json')

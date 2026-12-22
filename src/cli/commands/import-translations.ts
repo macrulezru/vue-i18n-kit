@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join, resolve, extname } from 'node:path'
 import { readConfig } from '../../config/index.js'
 import { sortObjectKeys } from '../../utils/sort.js'
+import { readDictionary, resolveDictionaryConfig, writeSplitLocaleMessages } from '../../utils/dictionary.js'
 
 export interface ImportOptions {
   /** Path to XLIFF or PO file */
@@ -107,14 +108,15 @@ export function runImport(options: ImportOptions): void {
     return
   }
 
-  // Find target locale file
+  const dictionary = readDictionary(cwd, config)
+  const resolved = resolveDictionaryConfig(cwd, config)
   const dir = resolve(cwd, options.dir ?? config?.localesDir ?? 'src/locales')
   const localePath = config?.locales.find(l => l.code === locale)?.path
-    ? resolve(cwd, config!.locales.find(l => l.code === locale)!.path)
+    ? resolve(cwd, config!.locales.find(l => l.code === locale)!.path as string)
     : join(dir, `${locale}.json`)
 
-  let existing: Record<string, unknown> = {}
-  if (existsSync(localePath)) {
+  let existing: Record<string, unknown> = dictionary.locales[locale] ?? {}
+  if (resolved.mode === 'flat' && existsSync(localePath)) {
     try {
       existing = JSON.parse(readFileSync(localePath, 'utf-8')) as Record<string, unknown>
     } catch {
@@ -131,6 +133,12 @@ export function runImport(options: ImportOptions): void {
 
   if (options.dry) {
     console.log(`~ ${locale}: would update ${updated} key(s) [dry run]`)
+    return
+  }
+
+  if (resolved.mode === 'split') {
+    writeSplitLocaleMessages(cwd, config, locale, existing)
+    console.log(`✓ ${locale}: updated ${updated} key(s) from ${ext.slice(1).toUpperCase()} → split packages`)
     return
   }
 
