@@ -6,6 +6,8 @@ import { mergeMessages } from '../utils/mergeMessages'
 import { findLocaleRuleIssues } from '../utils/localeRules'
 import { readConfig, resolveExtendsDir, readBaseLocales } from '../config/index'
 import type { LocaleMismatch } from '../utils/localeKeys'
+import { readDictionary, resolveDictionaryConfig } from '../utils/dictionary'
+import { inspectNamespaceFile, isPlainObject } from '../utils/namespaceFormat'
 
 // ResolvedConfig used only internally — Plugin is NOT imported to avoid
 // structural type conflicts between different vite versions in consuming projects.
@@ -145,6 +147,9 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
   const { localesDir = 'src/locales', defaultLocale, failOnMissing = false, rules } = options
 
   let resolvedLocalesDir = ''
+  let resolvedSplitDir = ''
+  let projectRoot = ''
+  let dictionaryMode: 'flat' | 'split' = 'flat'
   let baseLocales: Record<string, Record<string, unknown>> = {}
   let configRules: I18nKitRules = {}
   const localeFiles = new Map<string, string>()
@@ -152,12 +157,16 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
   function runCheck(
     emit: (type: 'warn' | 'error', message: string) => void,
   ): void {
-    const locales = loadLocaleFiles(resolvedLocalesDir)
+    const kit = projectRoot ? readConfig(projectRoot) : null
+    const dictionary = kit
+      ? readDictionary(projectRoot, kit)
+      : { mode: 'flat' as const, locales: loadLocaleFiles(resolvedLocalesDir), formatIssues: [], packages: {} }
+    const locales = { ...dictionary.locales }
     for (const [code, messages] of Object.entries(locales)) {
       if (baseLocales[code]) locales[code] = mergeMessages(baseLocales[code], messages)
     }
     const localeNames = Object.keys(locales)
-    if (localeNames.length < 2) return
+    if (localeNames.length === 0) return
 
     const refLocale = defaultLocale ?? localeNames[0]
     const reference = locales[refLocale]
@@ -172,17 +181,22 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
       if (name !== refLocale) others[name] = messages
     }
 
-    const mismatches = compareLocales(reference, others)
+    const mismatches = localeNames.length >= 2 ? compareLocales(reference, others) : []
     const ruleIssues = findLocaleRuleIssues(locales, refLocale, rules ?? configRules)
-    if (mismatches.length === 0 && ruleIssues.length === 0) return
+    const formatIssues = dictionary.formatIssues ?? []
+    if (mismatches.length === 0 && ruleIssues.length === 0 && formatIssues.length === 0) return
 
     const lines = mismatches.length ? [buildReport(mismatches, refLocale)] : []
+    if (formatIssues.length) {
+      lines.push('[vue-i18n-kit] Package format errors:')
+      for (const issue of formatIssues) lines.push(`  ${issue.file}: ${issue.message}`)
+    }
     if (ruleIssues.length) {
       lines.push('[vue-i18n-kit] Translation rule warnings:')
       for (const issue of ruleIssues) lines.push(`  ${issue.locale} ${issue.key}: ${issue.message}`)
     }
     const hasMissing = mismatches.some((item) => item.missing.length > 0)
-    emit(failOnMissing && hasMissing ? 'error' : 'warn', lines.join('\n'))
+    emit(failOnMissing && (hasMissing || formatIssues.length > 0) ? 'error' : 'warn', lines.join('\n'))
   }
 
   return {
@@ -191,14 +205,20 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
 
     configResolved(config: unknown) {
       const cfg = config as ResolvedConfig
+      projectRoot = cfg.root
       resolvedLocalesDir = resolve(cfg.root, localesDir)
       const kit = readConfig(cfg.root)
+      const resolved = resolveDictionaryConfig(cfg.root, kit ?? { localesDir, locales: [] })
+      dictionaryMode = resolved.mode
+      resolvedSplitDir = resolved.splitDir
       const extendsDir = kit ? resolveExtendsDir(cfg.root, kit) : null
       baseLocales = extendsDir ? readBaseLocales(extendsDir) : {}
       configRules = kit?.rules ?? {}
       localeFiles.clear()
       if (kit?.locales.length) {
-        for (const locale of kit.locales) localeFiles.set(resolve(cfg.root, locale.path), locale.code)
+        for (const locale of kit.locales) {
+          if (locale.path) localeFiles.set(resolve(cfg.root, locale.path), locale.code)
+        }
       } else if (existsSync(resolvedLocalesDir)) {
         for (const file of readdirSync(resolvedLocalesDir).filter((name) => name.endsWith('.json'))) {
           localeFiles.set(join(resolvedLocalesDir, file), file.slice(0, -5))
@@ -231,7 +251,8 @@ export function vueI18nCheckPlugin(options: I18nCheckPluginOptions = {}): VitePl
 
     handleHotUpdate(ctx: unknown) {
       const { file, server } = ctx as { file: string; server: { config: ResolvedConfig } };
-      if (file.startsWith(resolvedLocalesDir) && file.endsWith('.json')) {
+      const watched = dictionaryMode === 'split' ? resolvedSplitDir : resolvedLocalesDir
+      if (file.startsWith(watched) && file.endsWith('.json')) {
         runCheck((type, message) => {
           const log = (server.config as unknown as { logger: { warn: (m: string) => void; error: (m: string) => void } }).logger
           if (type === 'error') {
@@ -548,15 +569,26 @@ export interface I18nNamespacePluginOptions {
  * ```
  */
 export function vueI18nNamespacePlugin(options: I18nNamespacePluginOptions = {}): VitePlugin {
-  const { dir = 'src/locales/split', locales: localeCfg = {} } = options
+  const { locales: localeCfg = {} } = options
   let root = ''
+  let dir = options.dir ?? 'src/locales/split'
+  let isServe = false
 
   return {
     name: 'vue-i18n-kit:namespaces',
     enforce: 'pre',
 
     configResolved(config: unknown) {
-      root = (config as ResolvedConfig).root
+      const cfg = config as ResolvedConfig
+      root = cfg.root
+      isServe = (cfg as unknown as { command: string }).command === 'serve'
+      if (!options.dir) {
+        const kit = readConfig(root)
+        const resolved = resolveDictionaryConfig(root, kit)
+        dir = resolved.splitDir
+      } else {
+        dir = resolve(root, options.dir)
+      }
     },
 
     resolveId(id: string) {
@@ -566,13 +598,13 @@ export function vueI18nNamespacePlugin(options: I18nNamespacePluginOptions = {})
     load(id: string) {
       if (id !== NS_RESOLVED_ID) return
 
-      const absDir = resolve(root, dir)
+      const absDir = dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir) ? dir : resolve(root, dir)
       if (!existsSync(absDir)) {
         console.warn(`[vue-i18n-kit:namespaces] Directory not found: ${absDir}`)
         return `export const locales = {}`
       }
 
-      // Collect locale subdirectories
+      const kit = readConfig(root)
       const localeDirs = readdirSync(absDir).filter(entry => {
         try { return statSync(join(absDir, entry)).isDirectory() } catch { return false }
       })
@@ -584,19 +616,36 @@ export function vueI18nNamespacePlugin(options: I18nNamespacePluginOptions = {})
         const nsFiles = readdirSync(localeDir).filter(f => f.endsWith('.json')).sort()
         if (nsFiles.length === 0) continue
 
+        const kitLocale = kit?.locales.find((locale) => locale.code === code)
         const cfg = localeCfg[code] ?? {}
         const nsEntries: string[] = []
+        const siblingNames = nsFiles.map((file) => file.replace(/\.json$/, ''))
 
         for (const nsFile of nsFiles) {
           const ns = nsFile.replace(/\.json$/, '')
           const absPath = join(localeDir, nsFile).replace(/\\/g, '/')
-          // Use dynamic import so Vite code-splits each namespace file
+          if (isServe) {
+            try {
+              const parsed = JSON.parse(readFileSync(absPath, 'utf-8')) as unknown
+              const issues = inspectNamespaceFile(absPath, ns, parsed, siblingNames, kit?.compositeNamespaces ?? [])
+              for (const issue of issues) {
+                console.warn(`[vue-i18n-kit:namespaces] ${issue.message}`)
+              }
+              if (!isPlainObject(parsed)) {
+                console.warn(`[vue-i18n-kit:namespaces] Package "${ns}" in locale "${code}" is not an object`)
+              }
+            } catch {
+              console.warn(`[vue-i18n-kit:namespaces] Failed to parse ${absPath}`)
+            }
+          }
           nsEntries.push(`        ${JSON.stringify(ns)}: () => import(${JSON.stringify(absPath)})`)
         }
 
-        const metaStr = cfg.meta ? `,\n      meta: ${JSON.stringify(cfg.meta)}` : ''
-        const eagerStr = cfg.eagerNamespaces !== undefined
-          ? `,\n      eagerNamespaces: ${JSON.stringify(cfg.eagerNamespaces)}`
+        const meta = cfg.meta ?? kitLocale?.meta
+        const eager = cfg.eagerNamespaces ?? kit?.eagerNamespaces
+        const metaStr = meta ? `,\n      meta: ${JSON.stringify(meta)}` : ''
+        const eagerStr = eager !== undefined
+          ? `,\n      eagerNamespaces: ${JSON.stringify(eager)}`
           : ''
 
         localeEntries.push(
@@ -611,10 +660,9 @@ export function vueI18nNamespacePlugin(options: I18nNamespacePluginOptions = {})
       ].join('\n')
     },
 
-    // HMR: reload module when any namespace file changes
     handleHotUpdate(ctx: unknown) {
       const { file, server } = ctx as { file: string; modules: unknown[]; server: { moduleGraph: { getModuleById(id: string): unknown }; reloadModule(mod: unknown): void } }
-      const absDir = resolve(root, dir)
+      const absDir = dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir) ? dir : resolve(root, dir)
       if (file.startsWith(absDir) && file.endsWith('.json')) {
         const mod = server.moduleGraph.getModuleById(NS_RESOLVED_ID)
         if (mod) server.reloadModule(mod)

@@ -7,18 +7,48 @@ import { loadLocale } from './utils/loadLocale'
 import { mergeMessages } from './utils/mergeMessages'
 import { loadPersistedLocale, saveLocale } from './utils/persistLocale'
 import { extractMessages, extractMeta, extractNamespaces, extractEagerNamespaces } from './utils/localeEntry'
-import type { I18nPluginOptions, LocaleMessages, I18nPlugin, I18nService, LocaleInfo } from './types'
+import {
+  isDevEnv,
+  mergeMessagesWithCollisions,
+  normalizeNamespaceMessages,
+} from './utils/namespaceFormat'
+import { translate, translatePlural } from './utils/translate'
+import { pluralizeIcuForLocale } from './composables/usePluralize'
+import type { I18nPluginOptions, LocaleMessages, I18nPlugin, I18nService, LocaleInfo, MessageKey } from './types'
+import type { PluralVars } from './composables/usePluralize'
 
 const DEFAULT_STORAGE_KEY = 'vue3-i18n-locale'
 
-// ── Namespace helpers ─────────────────────────────────────────────────────────
+function siblingNamespaceNames(state: I18nKitState, lang: string): string[] {
+  const entry = state.options.locales[lang]
+  const namespaces = entry ? extractNamespaces(entry) : undefined
+  return namespaces ? Object.keys(namespaces) : []
+}
 
 /**
  * Loads a single namespace for a locale and merges its messages into the
  * i18n instance. Idempotent — no-op if already loaded.
+ * Also loads the same package from `fallbackLocale` when that locale has it.
  * @internal — used by useNamespace composable
  */
 export async function loadOneNamespace(
+  state: I18nKitState,
+  lang: string,
+  ns: string,
+): Promise<void> {
+  await loadNamespaceForLocale(state, lang, ns)
+
+  const fallback = state.options.fallbackLocale
+  if (fallback && fallback !== lang) {
+    const fallbackEntry = state.options.locales[fallback]
+    const fallbackNamespaces = fallbackEntry ? extractNamespaces(fallbackEntry) : undefined
+    if (fallbackNamespaces?.[ns]) {
+      await loadNamespaceForLocale(state, fallback, ns)
+    }
+  }
+}
+
+async function loadNamespaceForLocale(
   state: I18nKitState,
   lang: string,
   ns: string,
@@ -30,16 +60,38 @@ export async function loadOneNamespace(
   if (!entry) return
   const namespaces = extractNamespaces(entry)
   const loader = namespaces?.[ns]
-  if (!loader) return
+  if (!loader) {
+    if (isDevEnv()) {
+      console.warn(`[vue-i18n-kit] Namespace "${ns}" is not defined for locale "${lang}"`)
+    }
+    return
+  }
 
-  const nsMessages = await loadLocale(loader)
+  let nsMessages: LocaleMessages
+  try {
+    nsMessages = await loadLocale(loader)
+  } catch (error) {
+    throw error
+  }
 
-  // Merge namespace keys under the locale's existing messages
-  const existing = (state.i18n.global.getLocaleMessage(lang) as Record<string, unknown>) ?? {}
-  state.i18n.global.setLocaleMessage(
-    lang,
-    mergeMessages(existing, nsMessages as Record<string, unknown>) as typeof existing,
+  const normalized = normalizeNamespaceMessages(
+    ns,
+    nsMessages,
+    siblingNamespaceNames(state, lang),
   )
+
+  const existing = (state.i18n.global.getLocaleMessage(lang) as Record<string, unknown>) ?? {}
+  const owners = state.namespaceKeyOwners.get(lang) ?? new Map<string, string>()
+  const { merged, collisions } = mergeMessagesWithCollisions(existing, normalized, ns, owners)
+  if (isDevEnv()) {
+    for (const collision of collisions) {
+      console.warn(
+        `[vue-i18n-kit] Scalar key "${collision.path}" overwritten by namespace "${collision.packages[1]}" (was "${collision.packages[0]}")`,
+      )
+    }
+  }
+  state.namespaceKeyOwners.set(lang, owners)
+  state.i18n.global.setLocaleMessage(lang, merged as typeof existing)
 
   nsMap.add(ns)
   state.loadedNamespaces.set(lang, nsMap)
@@ -105,31 +157,6 @@ export async function setLocale(state: I18nKitState, lang: string): Promise<void
  *
  * Locales can be plain message objects, async loader functions, or
  * LocaleDefinition objects (messages + optional metadata + optional namespaces).
- *
- * @example
- * // Monolithic locale file (unchanged API)
- * app.use(createVueI18nPlugin({
- *   defaultLocale: 'en',
- *   locales: {
- *     en: { messages: () => import('./locales/en.json'), meta: { display: 'English' } },
- *   },
- * }))
- *
- * @example
- * // Namespace-split locale files
- * app.use(createVueI18nPlugin({
- *   defaultLocale: 'en',
- *   locales: {
- *     en: {
- *       namespaces: {
- *         auth:      () => import('./locales/split/en/auth.json'),
- *         dashboard: () => import('./locales/split/en/dashboard.json'),
- *       },
- *       eagerNamespaces: ['auth'],  // only auth loads on setLocale; dashboard is lazy
- *       meta: { display: 'English', flag: '🇬🇧' },
- *     },
- *   },
- * }))
  */
 export function createVueI18nPlugin<
   TMeta extends Record<string, unknown> = Record<string, unknown>,
@@ -140,14 +167,31 @@ export function createVueI18nPlugin<
   let installedState: I18nKitState | null = null
   let availableLocalesComputed: ComputedRef<LocaleInfo<TMeta>[]> | null = null
   let resolveReady: () => void = () => {}
-  const ready = new Promise<void>((resolve) => {
+  let rejectReady: (error: unknown) => void = () => {}
+  const ready = new Promise<void>((resolve, reject) => {
     resolveReady = resolve
+    rejectReady = reject
   })
 
   const service: I18nService<TMeta> = {
     get locale() {
       if (!installedState) throw new Error(NOT_INSTALLED)
       return installedState.i18n.global.locale as Ref<string>
+    },
+    getLocale(): string {
+      if (!installedState) throw new Error(NOT_INSTALLED)
+      return String(installedState.i18n.global.locale.value ?? '')
+    },
+    t(key: MessageKey, params?: Record<string, unknown>): string {
+      if (!installedState) throw new Error(NOT_INSTALLED)
+      return translate(installedState, String(key), params)
+    },
+    tm(key: string, vars: PluralVars): string {
+      if (!installedState) throw new Error(NOT_INSTALLED)
+      const locale = String(installedState.i18n.global.locale.value ?? '')
+      return translatePlural(installedState, key, vars, (pluralVars, template) =>
+        pluralizeIcuForLocale(locale, pluralVars, template),
+      )
     },
     get isLoading() {
       if (!installedState) throw new Error(NOT_INSTALLED)
@@ -192,6 +236,7 @@ export function createVueI18nPlugin<
       const isLoading = ref(false)
       const loadedLocales = new Set<string>()
       const loadedNamespaces = new Map<string, Set<string>>()
+      const namespaceKeyOwners = new Map<string, Map<string, string>>()
       const initialMessages: Record<string, LocaleMessages> = {}
 
       // Pre-load initial locale synchronously if messages are already an object
@@ -218,7 +263,7 @@ export function createVueI18nPlugin<
       // Provide per-app state — SSR-safe, no module-level singleton
       const localeChangeCallbacks = new Set<(lang: string) => void>()
       const state: I18nKitState = {
-        i18n, options, isLoading, loadedLocales, loadedNamespaces, storageKey, localeChangeCallbacks,
+        i18n, options, isLoading, loadedLocales, loadedNamespaces, namespaceKeyOwners, storageKey, localeChangeCallbacks,
       }
       installedState = state
       availableLocalesComputed = computed<LocaleInfo<TMeta>[]>(() =>
@@ -251,18 +296,25 @@ export function createVueI18nPlugin<
       const fallbackIsLazy = !!fallbackLocale
         && fallbackLocale !== requestedLocale
         && typeof extractMessages(options.locales[fallbackLocale] ?? {}) === 'function'
+      const fallbackHasNamespaces = !!fallbackLocale
+        && fallbackLocale !== requestedLocale
+        && !!extractNamespaces(options.locales[fallbackLocale] ?? {})
 
-      if (needsLocaleLoad || fallbackIsLazy) {
+      if (needsLocaleLoad || fallbackIsLazy || fallbackHasNamespaces) {
         isLoading.value = true
         const boot = needsLocaleLoad
           ? setLocale(state, requestedLocale)
           : Promise.resolve()
         boot
           .then(() => loadFallbackMessages(state))
-          .catch(() => { /* loading failed — ready still resolves so SSR can render */ })
+          .then(() => {
+            resolveReady()
+          })
+          .catch((error: unknown) => {
+            rejectReady(error)
+          })
           .finally(() => {
             isLoading.value = false
-            resolveReady()
           })
       } else {
         resolveReady()
@@ -274,11 +326,26 @@ export function createVueI18nPlugin<
 /** Loads fallback messages without changing the active locale. */
 async function loadFallbackMessages(state: I18nKitState): Promise<void> {
   const fallback = state.options.fallbackLocale
-  if (!fallback || state.loadedLocales.has(fallback)) return
+  if (!fallback) return
   const entry = state.options.locales[fallback]
   if (!entry) return
+
+  const namespaces = extractNamespaces(entry)
+  if (namespaces) {
+    const active = state.i18n.global.locale.value as string
+    const loaded = state.loadedNamespaces.get(active) ?? new Set<string>()
+    const eager = extractEagerNamespaces(entry)
+    const toLoad = loaded.size
+      ? [...loaded]
+      : (eager === undefined ? Object.keys(namespaces) : eager)
+    await Promise.all(toLoad.map((ns) => loadNamespaceForLocale(state, fallback, ns)))
+    if (!state.loadedLocales.has(fallback)) state.loadedLocales.add(fallback)
+  }
+
+  if (state.loadedLocales.has(fallback) && !namespaces) return
   const messageSource = extractMessages(entry)
   if (!messageSource) return
+  if (state.loadedLocales.has(fallback) && namespaces) return
   const messages = await loadLocale(messageSource)
   state.i18n.global.setLocaleMessage(fallback, await withBaseMessages(state.options, fallback, messages))
   state.loadedLocales.add(fallback)

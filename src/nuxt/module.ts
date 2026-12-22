@@ -6,38 +6,18 @@ import { discoverNuxtLocales, nuxtLocalesPlugin } from './discover'
 import type { I18nDevPluginOptions, VitePlugin } from '../vite-plugin/index'
 
 export interface VueI18nKitNuxtOptions extends I18nDevPluginOptions {
-  /**
-   * Install vue-i18n-kit from `i18n-kit.config.json` (or `locales/`).
-   * Set to `false` when the app already registers `createVueI18nPlugin` itself.
-   * @default true
-   */
   autoInstall?: boolean
-  /** Startup locale. Defaults to `en` when that locale exists, otherwise the first locale. */
   defaultLocale?: string
-  /** Locale used when a key is missing. Defaults to `defaultLocale`. */
   fallbackLocale?: string
-  /**
-   * Remember the selected locale in a cookie so SSR and the client match.
-   * @default true
-   */
   persistLocale?: boolean
-  /** Cookie name. @default 'vue3-i18n-locale' */
   storageKey?: string
-  /** Directory of locale JSON files, relative to the project root. */
   localesDir?: string
-  /**
-   * Run the locale completeness check during `nuxt dev` and `nuxt build`.
-   * @default true
-   */
   check?: boolean
-  /** Fail `nuxt build` when a locale is missing keys. @default false */
   failOnMissing?: boolean
-  /**
-   * Enable the in-context translation editor during `nuxt dev`.
-   * The editor is never registered in production builds.
-   * @default true
-   */
   devEditor?: boolean
+  eagerNamespaces?: string[]
+  routeNamespaces?: Record<string, string[]> | false
+  autoImports?: boolean
 }
 
 interface NuxtModuleContext {
@@ -49,7 +29,7 @@ interface NuxtModuleContext {
     runtimeConfig: { public: Record<string, unknown> }
     i18nKit?: VueI18nKitNuxtOptions
   }
-  hook: (name: 'vite:extendConfig', fn: (config: { plugins?: unknown[] }) => void) => void
+  hook: (name: string, fn: (...args: never[]) => void) => void
 }
 
 const moduleDir = dirname(fileURLToPath(import.meta.url))
@@ -109,20 +89,6 @@ function addVitePlugin(config: { plugins?: unknown[] }, plugin: { name: string }
   if (!alreadyAdded) config.plugins.push(plugin)
 }
 
-/**
- * Nuxt module for vue-i18n-kit.
- *
- * Installs the i18n plugin, waits for lazy locale files during SSR, persists
- * the locale in a cookie, checks locale files, and enables the in-context
- * editor during `nuxt dev`. Start the fullscreen editor together with the app
- * via `vue-i18n-kit dev`.
- *
- * @example
- * // nuxt.config.ts
- * export default defineNuxtConfig({
- *   modules: ['vue-i18n-kit/nuxt'],
- * })
- */
 export default async function vueI18nKitNuxtModule(
   inlineOptions: VueI18nKitNuxtOptions = {},
   nuxt: NuxtModuleContext,
@@ -140,11 +106,18 @@ export default async function vueI18nKitNuxtModule(
   if (!transpile.includes('vue-i18n-kit')) transpile.push('vue-i18n-kit')
   nuxt.options.build.transpile = transpile
 
+  const kit = readConfig(nuxt.options.rootDir)
   const discovered = discoverNuxtLocales(nuxt.options.rootDir, options.localesDir)
-  const defaultLocale = options.defaultLocale ?? discovered.defaultLocale
+  const defaultLocale = options.defaultLocale
+    ?? kit?.locales[0]?.code
+    ?? discovered.defaultLocale
   const fallbackLocale = options.fallbackLocale ?? defaultLocale
+  const dictionary = discovered.dictionary
+  const eagerNamespaces = options.eagerNamespaces ?? kit?.eagerNamespaces
+  const routeNamespaces = options.routeNamespaces ?? kit?.routeNamespaces ?? false
 
   const vitePlugins: Array<{ name: string }> = []
+  const vite = await loadVitePlugins()
 
   if (options.autoInstall !== false) {
     if (discovered.locales.length === 0) {
@@ -158,36 +131,45 @@ export default async function vueI18nKitNuxtModule(
         fallbackLocale,
         persistLocale: options.persistLocale !== false,
         storageKey: options.storageKey ?? 'vue3-i18n-locale',
+        dictionary,
+        eagerNamespaces,
+        routeNamespaces,
         locales: localeMeta,
       }
       registerPlugin(nuxt, resolveRuntime('i18n-plugin'))
-      const kit = readConfig(nuxt.options.rootDir)
-      const extendsDir = kit ? resolveExtendsDir(nuxt.options.rootDir, kit) : null
-      const baseFiles: Record<string, string> = {}
-      if (extendsDir) {
-        for (const locale of discovered.locales) {
-          const baseFile = join(extendsDir, `${locale.code}.json`)
-          if (existsSync(baseFile)) baseFiles[locale.code] = baseFile
+      if (dictionary === 'flat') {
+        const extendsDir = kit ? resolveExtendsDir(nuxt.options.rootDir, kit) : null
+        const baseFiles: Record<string, string> = {}
+        if (extendsDir) {
+          for (const locale of discovered.locales) {
+            const baseFile = join(extendsDir, `${locale.code}.json`)
+            if (existsSync(baseFile)) baseFiles[locale.code] = baseFile
+          }
         }
+        vitePlugins.push(nuxtLocalesPlugin(discovered.locales, baseFiles))
+        vitePlugins.push(vite.vueI18nNamespacePlugin({ dir: discovered.splitDir }))
+      } else {
+        vitePlugins.push(vite.vueI18nNamespacePlugin({ dir: discovered.splitDir }))
+        vitePlugins.push(nuxtLocalesPlugin([], {}))
       }
-      vitePlugins.push(nuxtLocalesPlugin(discovered.locales, baseFiles))
     }
   }
 
-  const vite = await loadVitePlugins()
-
-  const kitConfig = readConfig(nuxt.options.rootDir)
   if (options.check !== false) {
     vitePlugins.push(vite.vueI18nCheckPlugin({
       localesDir: discovered.localesDir,
       defaultLocale,
       failOnMissing: options.failOnMissing === true,
-      rules: kitConfig?.rules as Record<string, unknown> | undefined,
+      rules: kit?.rules as Record<string, unknown> | undefined,
     }))
   }
 
-  const splitDir = ['locales/split', 'src/locales/split'].find((dir) => existsSync(join(nuxt.options.rootDir, dir)))
-  if (splitDir) vitePlugins.push(vite.vueI18nNamespacePlugin({ dir: splitDir }))
+  if (dictionary === 'split' && options.autoInstall === false) {
+    vitePlugins.push(vite.vueI18nNamespacePlugin({ dir: discovered.splitDir }))
+  } else if (dictionary !== 'split') {
+    const splitDir = ['locales/split', 'src/locales/split'].find((dir) => existsSync(join(nuxt.options.rootDir, dir)))
+    if (splitDir) vitePlugins.push(vite.vueI18nNamespacePlugin({ dir: splitDir }))
+  }
 
   if (nuxt.options.dev && options.devEditor !== false) {
     registerPlugin(nuxt, resolveRuntime('inspect-plugin'))
@@ -199,11 +181,26 @@ export default async function vueI18nKitNuxtModule(
     }))
   }
 
+  if (options.autoImports) {
+    try {
+      const specifier = '@nuxt/kit'
+      const kitApi = await import(specifier) as {
+        addImports?: (imports: Array<{ name: string; from: string }>) => void
+      }
+      kitApi.addImports?.([
+        { name: 'useT', from: 'vue-i18n-kit' },
+        { name: 'useLocale', from: 'vue-i18n-kit' },
+      ])
+    } catch {
+      // Optional: Nuxt kit is only present inside a real Nuxt app.
+    }
+  }
+
   if (vitePlugins.length === 0) return
 
-  nuxt.hook('vite:extendConfig', (config) => {
+  nuxt.hook('vite:extendConfig', ((config: { plugins?: unknown[] }) => {
     for (const plugin of vitePlugins) addVitePlugin(config, plugin)
-  })
+  }) as (...args: never[]) => void)
 }
 
 vueI18nKitNuxtModule.meta = {

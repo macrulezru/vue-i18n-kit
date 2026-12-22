@@ -3,7 +3,7 @@ import { defineConfig } from 'tsup'
 export default defineConfig([
   // ── Main library (browser/universal) ───────────────────────────────────────
   {
-    entry: { index: 'src/index.ts' },
+    entry: { index: 'src/index.ts', client: 'src/client.ts' },
     format: ['esm', 'cjs'],
     dts: true,
     sourcemap: true,
@@ -57,7 +57,7 @@ export default defineConfig([
     dts: false,
     sourcemap: false,
     platform: 'neutral',
-    external: ['#app', 'vue-i18n-kit', 'virtual:vue-i18n-kit/dev-overlay', 'virtual:vue-i18n-kit/locales'],
+    external: ['#app', 'vue-i18n-kit', 'virtual:vue-i18n-kit/dev-overlay', 'virtual:vue-i18n-kit/locales', 'virtual:vue-i18n-namespaces'],
   },
 
   // ── CLI (Node.js executable, CJS only) ─────────────────────────────────────

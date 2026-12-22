@@ -5,6 +5,15 @@ import { join, extname, dirname, resolve } from 'node:path'
 import { execSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readLocalesForServer, readConfig, writeConfig, readBaseLocales, getLockedKeys } from '../config/index.js'
+import {
+  readDictionary,
+  resolveDictionaryConfig,
+  writeSplitKey,
+  deleteSplitKey,
+  packageRevisionPath,
+  listNamespaceFiles,
+} from '../utils/dictionary.js'
+import { join as joinPath } from 'node:path'
 import type { I18nKitRules, I18nKitIgnore } from '../config/index.js'
 import {
   deepMergeBase,
@@ -160,6 +169,9 @@ export function startUiServer(options: UiServerOptions = {}): void {
     console.log('[vue-i18n-kit] Using legacy config. Consider running  vue-i18n-kit init  to migrate.')
 
   const locales = localesResult.locales
+  const kitConfigEarly = readConfig(cwd)
+  const dictionaryResolved = resolveDictionaryConfig(cwd, kitConfigEarly)
+  const splitMode = dictionaryResolved.mode === 'split'
   const baseLocales = localesResult.baseLocalesDir
     ? readBaseLocales(localesResult.baseLocalesDir)
     : {}
@@ -216,10 +228,11 @@ export function startUiServer(options: UiServerOptions = {}): void {
 
   // Watch each locale file for external changes
   for (const locale of locales) {
-    if (!existsSync(locale.path)) continue
+    const watchTarget = splitMode ? joinPath(dictionaryResolved.splitDir, locale.code) : locale.path
+    if (!existsSync(watchTarget)) continue
     let debounce: ReturnType<typeof setTimeout> | null = null
     try {
-      fsWatch(locale.path, () => {
+      fsWatch(watchTarget, { recursive: splitMode }, () => {
         if (debounce) clearTimeout(debounce)
         debounce = setTimeout(() => broadcast({ type: 'locale-changed', code: locale.code }), 250)
       })
@@ -227,6 +240,24 @@ export function startUiServer(options: UiServerOptions = {}): void {
   }
 
   // ── File helpers ──────────────────────────────────────────────────────────
+
+  function buildKeyPackages(root: string, config: ReturnType<typeof readConfig>, code?: string): Record<string, string> {
+    if (!code || !config) return {}
+    const dictionary = readDictionary(root, config)
+    const pack = dictionary.packages[code]
+    if (!pack) return {}
+    const result: Record<string, string> = {}
+    const { readSplitLocale } = require('../utils/dictionary.js') as typeof import('../utils/dictionary.js')
+    const split = readSplitLocale(dictionaryResolved.splitDir, code, dictionaryResolved.compositeNamespaces)
+    for (const [ns, raw] of Object.entries(split.packages)) {
+      const { normalizeNamespaceMessages, flattenMessageKeys } = require('../utils/namespaceFormat.js') as typeof import('../utils/namespaceFormat.js')
+      const messages = normalizeNamespaceMessages(ns, raw, Object.keys(split.packages), dictionaryResolved.compositeNamespaces)
+      for (const key of flattenMessageKeys(messages)) {
+        if (!result[key] || ns === key.split('.')[0]) result[key] = ns
+      }
+    }
+    return result
+  }
 
   function readLocaleFile(path: string): Record<string, unknown> {
     return JSON.parse(readFileSync(path, 'utf-8')) as Record<string, unknown>
@@ -319,7 +350,20 @@ export function startUiServer(options: UiServerOptions = {}): void {
 
     // ── Config ────────────────────────────────────────────────────────────────
     if (urlPath === '/api/config') {
-      json(res, { locales, cwd, rules: configRules, ignore: configIgnore, lockedKeys, memoryEnabled, namespacesMode: kitConfig?.namespaces ?? false })
+      json(res, {
+        locales,
+        cwd,
+        rules: configRules,
+        ignore: configIgnore,
+        lockedKeys,
+        memoryEnabled,
+        namespacesMode: splitMode || (kitConfig?.namespaces ?? false),
+        dictionary: dictionaryResolved.mode,
+        packages: splitMode
+          ? Object.fromEntries(locales.map((locale) => [locale.code, listNamespaceFiles(joinPath(dictionaryResolved.splitDir, locale.code))]))
+          : {},
+        keyPackages: splitMode ? buildKeyPackages(cwd, kitConfig, locales[0]?.code) : {},
+      })
       return
     }
 
@@ -375,17 +419,22 @@ export function startUiServer(options: UiServerOptions = {}): void {
       const locale = locales.find(l => l.code === code)
       if (!locale) { json(res, { error: `Locale "${code}" not found` }, 404); return }
       try {
-        const body = JSON.parse(await readBody(req)) as { key?: string; value?: string; revision?: string }
+        const body = JSON.parse(await readBody(req)) as { key?: string; value?: string; revision?: string; namespace?: string }
         if (!body.key || typeof body.value !== 'string') {
           json(res, { error: 'key and value are required' }, 400)
           return
         }
-        const currentRevision = localeRevision(locale.path)
+        const revisionPath = splitMode
+          ? packageRevisionPath(cwd, kitConfig, code, body.key, body.namespace)
+          : locale.path
+        const currentRevision = localeRevision(revisionPath)
         if (body.revision && body.revision !== currentRevision) {
           json(res, { error: 'Locale file changed since it was loaded', revision: currentRevision }, 409)
           return
         }
-        const projectData = existsSync(locale.path) ? readLocaleFile(locale.path) : {}
+        const projectData = splitMode
+          ? (readDictionary(cwd, kitConfig).locales[code] ?? {})
+          : (existsSync(locale.path) ? readLocaleFile(locale.path) : {})
         const base = baseLocales[code]
         const effective = base ? deepMergeBase(base, projectData) : projectData
         const currentValue = flattenLocale(effective)[body.key]
@@ -394,15 +443,19 @@ export function startUiServer(options: UiServerOptions = {}): void {
           res.end(`Key "${body.key}" is locked by base dictionary`)
           return
         }
-        setLocaleValue(projectData, body.key, body.value)
-        writeLocaleFile(locale.path, projectData)
+        if (splitMode) {
+          writeSplitKey(cwd, kitConfig, code, body.key, body.value, body.namespace)
+        } else {
+          setLocaleValue(projectData, body.key, body.value)
+          writeLocaleFile(locale.path, projectData)
+        }
         if (staleTracking && code === referenceLocaleCode) {
           const notes = readNotes()
           notes[`_hash.${body.key}`] = hashValue(body.value)
           writeNotes(notes)
         }
         broadcast({ type: 'locale-changed', code })
-        json(res, { ok: true, revision: localeRevision(locale.path) })
+        json(res, { ok: true, revision: localeRevision(splitMode ? packageRevisionPath(cwd, kitConfig, code, body.key, body.namespace) : locale.path) })
       } catch {
         res.writeHead(500).end('Failed to save translation')
       }
@@ -432,7 +485,12 @@ export function startUiServer(options: UiServerOptions = {}): void {
             }
           }
           const toWrite = base ? stripInheritedKeys(incoming, base, projectData) : incoming
-          writeLocaleFile(locale.path, toWrite)
+          if (splitMode) {
+            const { writeSplitLocaleMessages } = require('../utils/dictionary.js') as typeof import('../utils/dictionary.js')
+            writeSplitLocaleMessages(cwd, kitConfig, code, toWrite)
+          } else {
+            writeLocaleFile(locale.path, toWrite)
+          }
 
           // Stale tracking: when reference locale is saved, update key hashes
           if (staleTracking && code === referenceLocaleCode) {
@@ -452,16 +510,18 @@ export function startUiServer(options: UiServerOptions = {}): void {
         return
       }
       try {
-        const projectData = existsSync(locale.path)
-          ? JSON.parse(readFileSync(locale.path, 'utf-8')) as Record<string, unknown>
-          : {}
+        const projectData = splitMode
+          ? (readDictionary(cwd, kitConfig).locales[code] ?? {})
+          : (existsSync(locale.path)
+            ? JSON.parse(readFileSync(locale.path, 'utf-8')) as Record<string, unknown>
+            : {})
         const base = baseLocales[code]
         const source = new URL(req.url ?? '/', 'http://localhost').searchParams.get('source')
         if (source === 'project') {
           json(res, {
             messages: projectData,
             inherited: base ? inheritedKeys(base, projectData) : [],
-            revision: localeRevision(locale.path),
+            revision: splitMode ? 'split' : localeRevision(locale.path),
           })
           return
         }
@@ -558,6 +618,10 @@ export function startUiServer(options: UiServerOptions = {}): void {
       try {
         const { keys } = JSON.parse(await readBody(req)) as { keys: string[] }
         for (const locale of locales) {
+          if (splitMode) {
+            for (const key of keys) deleteSplitKey(cwd, kitConfig, locale.code, key)
+            continue
+          }
           if (!existsSync(locale.path)) continue
           const raw = readLocaleFile(locale.path)
           for (const key of keys) deleteNestedKey(raw, key)
@@ -574,6 +638,12 @@ export function startUiServer(options: UiServerOptions = {}): void {
       try {
         const { newKey } = JSON.parse(await readBody(req)) as { newKey: string }
         for (const locale of locales) {
+          if (splitMode) {
+            const assembled = readDictionary(cwd, kitConfig).locales[locale.code] ?? {}
+            writeSplitKey(cwd, kitConfig, locale.code, newKey, getNestedValue(assembled, oldKey))
+            deleteSplitKey(cwd, kitConfig, locale.code, oldKey)
+            continue
+          }
           if (!existsSync(locale.path)) continue
           const raw = readLocaleFile(locale.path)
           setNestedValue(raw, newKey, getNestedValue(raw, oldKey))
@@ -596,6 +666,11 @@ export function startUiServer(options: UiServerOptions = {}): void {
       try {
         const { newKey } = JSON.parse(await readBody(req)) as { newKey: string }
         for (const locale of locales) {
+          if (splitMode) {
+            const assembled = readDictionary(cwd, kitConfig).locales[locale.code] ?? {}
+            writeSplitKey(cwd, kitConfig, locale.code, newKey, getNestedValue(assembled, srcKey))
+            continue
+          }
           if (!existsSync(locale.path)) continue
           const raw = readLocaleFile(locale.path)
           setNestedValue(raw, newKey, getNestedValue(raw, srcKey))
@@ -609,9 +684,17 @@ export function startUiServer(options: UiServerOptions = {}): void {
     // ── Create key ────────────────────────────────────────────────────────────
     if (urlPath === '/api/key' && req.method === 'POST') {
       try {
-        const { key, values } = JSON.parse(await readBody(req)) as { key: string; values: Record<string, string> }
+        const { key, values, namespace } = JSON.parse(await readBody(req)) as { key: string; values: Record<string, string>; namespace?: string }
         if (!key) { json(res, { error: 'key is required' }, 400); return }
+        if (splitMode && !namespace && !key.includes('.')) {
+          json(res, { error: 'namespace is required when creating a key in split mode' }, 400)
+          return
+        }
         for (const locale of locales) {
+          if (splitMode) {
+            writeSplitKey(cwd, kitConfig, locale.code, key, values[locale.code] ?? '', namespace)
+            continue
+          }
           if (!existsSync(locale.path)) continue
           const raw = readLocaleFile(locale.path)
           setNestedValue(raw, key, values[locale.code] ?? '')
@@ -627,6 +710,10 @@ export function startUiServer(options: UiServerOptions = {}): void {
       const key = decodeURIComponent(urlPath.slice('/api/key/'.length))
       try {
         for (const locale of locales) {
+          if (splitMode) {
+            deleteSplitKey(cwd, kitConfig, locale.code, key)
+            continue
+          }
           if (!existsSync(locale.path)) continue
           const raw = readLocaleFile(locale.path)
           deleteNestedKey(raw, key)
@@ -656,8 +743,12 @@ export function startUiServer(options: UiServerOptions = {}): void {
       const notes = readNotes()
       if (!staleTracking) { json(res, { staleKeys: [], tracking: false }); return }
       const refLocale = locales.find(l => l.code === referenceLocaleCode)
-      if (!refLocale || !existsSync(refLocale.path)) { json(res, { staleKeys: [], tracking: true }); return }
-      const refFlat = flattenKeys(JSON.parse(readFileSync(refLocale.path, 'utf-8')) as Record<string, unknown>)
+      if (!refLocale) { json(res, { staleKeys: [], tracking: true }); return }
+      const refMessages = splitMode
+        ? (readDictionary(cwd, kitConfig).locales[referenceLocaleCode] ?? {})
+        : (existsSync(refLocale.path) ? JSON.parse(readFileSync(refLocale.path, 'utf-8')) as Record<string, unknown> : null)
+      if (!refMessages) { json(res, { staleKeys: [], tracking: true }); return }
+      const refFlat = flattenKeys(refMessages)
       const staleKeys = Object.entries(refFlat)
         .filter(([key, value]) => {
           const stored = notes[`_hash.${key}`]

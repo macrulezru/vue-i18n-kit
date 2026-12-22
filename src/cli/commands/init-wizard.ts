@@ -61,11 +61,15 @@ function findMainEntryFile(cwd: string): string | null {
   return null
 }
 
+function localeRelPath(locale: LocaleConfig, localesDir = 'src/locales'): string {
+  return locale.path ?? `${localesDir}/${locale.code}.json`
+}
+
 /** Generates the app.use(createVueI18nPlugin({...})) snippet. */
 function buildPluginSnippet(locales: LocaleConfig[], _localesDir: string): string {
   const defaultLocale = locales[0]?.code ?? 'en'
   const entries = locales.map(l => {
-    const importPath = `./${l.path.replace(/\\/g, '/')}`
+    const importPath = `./${localeRelPath(l, _localesDir).replace(/\\/g, '/')}`
     const metaEntries = Object.entries(l.meta ?? {})
     const metaStr = metaEntries.length > 0
       ? `\n      meta: { ${metaEntries.map(([k, v]) => `${k}: ${JSON.stringify(v)}`).join(', ')} },`
@@ -120,8 +124,8 @@ function ensureDir(dirPath: string): void {
 function toDiscoveredLocales(cwd: string, locales: LocaleConfig[]): DiscoveredLocale[] {
   return locales.map(l => ({
     code: l.code,
-    relativePath: l.path.replace(/\\/g, '/'),
-    absolutePath: resolve(cwd, l.path),
+    relativePath: localeRelPath(l).replace(/\\/g, '/'),
+    absolutePath: resolve(cwd, localeRelPath(l)),
     meta: l.meta as Record<string, unknown> | undefined,
   }))
 }
@@ -129,7 +133,7 @@ function toDiscoveredLocales(cwd: string, locales: LocaleConfig[]): DiscoveredLo
 /** Returns a one-line summary string for a locale config entry. */
 function localeSummaryLine(l: LocaleConfig): string {
   const flag = l.meta.flag ? `${l.meta.flag}  ` : ''
-  return `  ${flag}${l.code}  →  ${l.meta.display}  (${l.path})`
+  return `  ${flag}${l.code}  →  ${l.meta.display}  (${localeRelPath(l)})`
 }
 
 // ── Prompts ───────────────────────────────────────────────────────────────────
@@ -416,9 +420,9 @@ async function runWizardFlow(
   const fileActions = new Map<string, FileAction>()
 
   for (const locale of newLocales) {
-    const absPath = resolve(cwd, locale.path)
+    const absPath = resolve(cwd, localeRelPath(locale, localesDirStr))
     if (existsSync(absPath)) {
-      const decision = await promptExistingFile(locale.code, locale.path, newLocales.map(l => l.code))
+      const decision = await promptExistingFile(locale.code, localeRelPath(locale, localesDirStr), newLocales.map(l => l.code))
       fileActions.set(locale.code, decision)
     } else {
       fileActions.set(locale.code, { action: 'create' })
@@ -474,23 +478,24 @@ async function runWizardFlow(
 
     // locale JSON files
     for (const locale of newLocales) {
-      const absPath = resolve(cwd, locale.path)
+      const relPath = localeRelPath(locale, localesDirStr)
+      const absPath = resolve(cwd, relPath)
       const decision = fileActions.get(locale.code)!
 
       if (decision.action === 'keep') {
-        skipped.push(locale.path)
+        skipped.push(relPath)
         continue
       }
       if (decision.action === 'overwrite' || decision.action === 'create') {
         ensureDir(dirname(absPath))
         writeFileSync(absPath, '{}\n', 'utf-8')
-        written.push(locale.path)
+        written.push(relPath)
         continue
       }
       if (decision.action === 'copy' && decision.copyFrom) {
         const srcLocale = newLocales.find(l => l.code === decision.copyFrom)
         if (srcLocale) {
-          const srcPath = resolve(cwd, srcLocale.path)
+          const srcPath = resolve(cwd, localeRelPath(srcLocale, localesDirStr))
           ensureDir(dirname(absPath))
           if (existsSync(srcPath)) {
             const src = readFileSync(srcPath, 'utf-8')
@@ -498,7 +503,7 @@ async function runWizardFlow(
           } else {
             writeFileSync(absPath, '{}\n', 'utf-8')
           }
-          written.push(locale.path)
+          written.push(relPath)
         }
       }
     }

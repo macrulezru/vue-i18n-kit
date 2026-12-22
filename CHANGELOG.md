@@ -7,6 +7,35 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.5.1] — 2026-12-22
+
+### Added
+
+- Split dictionaries are a first-class source: `"dictionary": "split"` reads `splitDir/<code>/*.json` in runtime, CLI, check, editor, Vite, and the Nuxt module.
+- Canonical package format wraps a regular namespace (`nav.json` → `{ "nav": { … } }`). Composite packages such as `chrome.json` merge several top-level keys. `_root.json` keeps scalar root keys.
+- `readDictionary()` is the shared reader for tools. `vue-i18n-kit export-flat` writes assembled packages back to `locales/<code>.json`.
+- `plugin.service.t` / `tm` work outside `setup`. `service.locale` stays `Ref<string>`; `service.getLocale()` returns the code.
+- `useNamespace()` exposes `isReady` for the current locale.
+- Nuxt split mode imports `virtual:vue-i18n-namespaces`, skips the monolith JSON, honours `eagerNamespaces`, and can load packages from an optional `routeNamespaces` map.
+- `vue-i18n-kit/client` types the virtual namespace module.
+- Development warnings for missing keys, unloaded namespaces, unknown package ids, and scalar collisions between packages.
+- Check and rules run on a single locale. Package format errors fail `check --fail` and `failOnMissing`.
+
+### Changed
+
+- `split` writes the wrapper. `merge-ns` reads both the wrapper and the 0.5.0 inner format.
+- `plugin.ready` rejects when a locale or namespace loader throws.
+- Nuxt `defaultLocale` comes from the module option, then the first kit locale, then the first discovered locale.
+- The Vue plugin keeps `localStorage`. The Nuxt module keeps a cookie and waits for locale files before SSR.
+
+### Compatibility
+
+- Flat projects without `dictionary` behave as in 0.5.0.
+- Public runtime APIs from 0.5.0 stay in place.
+- Legacy inner package files still load in 0.5.1. Re-run `vue-i18n-kit split` to write the wrapper.
+
+---
+
 ## [0.5.0] — 2026-12-22
 
 ### Added

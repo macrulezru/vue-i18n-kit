@@ -1,8 +1,7 @@
-import { existsSync, readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, writeFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readConfig } from '../../config/index.js'
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
+import { readSplitLocale, resolveSplitDir } from '../../utils/dictionary.js'
 
 function sortObjectKeys(obj: Record<string, unknown>): Record<string, unknown> {
   const sorted: Record<string, unknown> = {}
@@ -11,8 +10,6 @@ function sortObjectKeys(obj: Record<string, unknown>): Record<string, unknown> {
       ? sortObjectKeys(obj[key] as Record<string, unknown>) : obj[key]
   return sorted
 }
-
-// ── Main ──────────────────────────────────────────────────────────────────────
 
 export function runMergeNs(options: {
   dir?: string
@@ -23,8 +20,9 @@ export function runMergeNs(options: {
 }): void {
   const cwd = options.cwd ?? process.cwd()
   const config = readConfig(cwd)
-  const dir = options.dir ?? `${config?.localesDir ?? 'src/locales'}/split`
-  const out = options.out ?? config?.localesDir ?? 'src/locales'
+  const localesDir = config?.localesDir ?? 'src/locales'
+  const dir = options.dir ?? (config ? resolveSplitDir(cwd, config, localesDir) : `${localesDir}/split`)
+  const out = options.out ?? localesDir
   const dry = options.dry ?? false
   const noSort = options.noSort ?? false
 
@@ -36,7 +34,6 @@ export function runMergeNs(options: {
     process.exit(1)
   }
 
-  // Find locale subdirectories (each is a locale code)
   const localeDirs = readdirSync(absDir).filter(entry => {
     const fullPath = join(absDir, entry)
     return statSync(fullPath).isDirectory()
@@ -53,28 +50,12 @@ export function runMergeNs(options: {
   for (const code of localeDirs) {
     const localeDir = join(absDir, code)
     const nsFiles = readdirSync(localeDir).filter(f => f.endsWith('.json'))
-
     if (nsFiles.length === 0) continue
 
-    // Merge all namespaces into a single object
-    const merged: Record<string, unknown> = {}
-
-    for (const nsFile of nsFiles.sort()) {
-      const ns = nsFile.replace(/\.json$/, '')
-      const content = JSON.parse(readFileSync(join(localeDir, nsFile), 'utf-8')) as Record<string, unknown>
-
-      if (ns === '_root') {
-        // Flat keys at root level
-        Object.assign(merged, content)
-      } else {
-        merged[ns] = content
-      }
-    }
-
+    const merged = readSplitLocale(absDir, code, config?.compositeNamespaces ?? []).messages
     const final = noSort ? merged : sortObjectKeys(merged)
     const outFile = join(absOut, `${code}.json`)
     const outRel = `${out}/${code}.json`
-
     const keyCount = Object.keys(merged).length
 
     if (dry) {

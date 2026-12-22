@@ -12,7 +12,7 @@ A reusable Vue 3 localization plugin that wraps [`vue-i18n`](https://vue-i18n.in
 - **Two-method translation API** — `t(key, vars?)` for simple strings, `tm(key, vars)` for ICU-pluralized strings; both from `useT()`
 - **ICU pluralization** — `Intl.PluralRules`-based with named CLDR categories (`one`, `few`, `many`, …); correct for every language including Arabic (6 forms)
 - **Lazy loading** — locale JSON files are fetched on demand; only the active locale is loaded at startup
-- **Namespace code splitting** — split large locale files by feature and lazy-load namespaces on demand with `useNamespace()`
+- **Namespace code splitting** — keep either flat `locales/<code>.json` files or split packages in `locales/split/<code>/*.json`. Runtime loads only the packages a screen needs. See [docs/split.md](docs/split.md)
 - **Persist locale** — selected language is automatically saved to `localStorage` and restored on next visit
 - **Fallback locale** — missing translation keys transparently fall back to the configured fallback language
 - **Locale metadata** — attach any custom data to a locale (`display`, `flag`, `author`, …) and read it back through `useLocale` and `useAvailableLocales`
@@ -235,6 +235,14 @@ vue-i18n-kit dev
 ```
 
 That command starts Nuxt and the fullscreen translation editor together. Hover a translated string and click the pencil to edit it. Set `i18nKit.autoInstall` to `false` if the app already calls `createVueI18nPlugin` in its own Nuxt plugin, and await `plugin.ready` there so SSR waits for lazy locale files.
+
+---
+
+## Split dictionaries
+
+A project can keep translations in `locales/split/<code>/*.json` and set `"dictionary": "split"` in `i18n-kit.config.json`. Regular packages wrap the top-level key (`nav.json` contains `{ "nav": { … } }`). Composite packages such as `chrome.json` may hold several top-level keys. CLI check, the editor, Vite, and the Nuxt module read the same packages. Details, eager/lazy loading, and the 0.5.0 migration are in [docs/split.md](docs/split.md).
+
+The Vue plugin stores the locale in `localStorage`. The Nuxt module stores it in a cookie and waits for `plugin.ready` before SSR.
 
 ---
 

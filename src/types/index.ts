@@ -82,6 +82,17 @@ export interface LocaleInfo<TMeta extends Record<string, unknown> = Record<strin
 export interface I18nService<TMeta extends Record<string, unknown> = Record<string, unknown>> {
   /** Currently active locale ref — same instance as `useLocale().locale` */
   readonly locale: Ref<string>
+  /** Active locale code. Same value as `locale.value`. */
+  getLocale(): string
+  /**
+   * Translate a key outside component setup (stores, middleware, guards).
+   * Available after `app.use(plugin)`.
+   */
+  t(key: MessageKey, params?: Record<string, unknown>): string
+  /**
+   * Translate and pluralize outside component setup.
+   */
+  tm(key: string, vars: Record<string, string | number>): string
   /** True while a locale file is being loaded */
   readonly isLoading: Ref<boolean>
   /** Switch the active locale (lazy-loads messages if needed) */
@@ -128,8 +139,8 @@ export type I18nPlugin<TMeta extends Record<string, unknown> = Record<string, un
   readonly service: I18nService<TMeta>
   /**
    * Resolves when the startup locale (and a lazy fallback locale, if any)
-   * has finished loading. Await this in an async Nuxt plugin so SSR HTML
-   * already contains translated strings.
+   * has finished loading. Rejects when a locale or namespace loader throws,
+   * so SSR does not continue with raw keys.
    */
   readonly ready: Promise<void>
 }

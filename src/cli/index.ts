@@ -11,6 +11,7 @@ import { runImport } from './commands/import-translations.js'
 import { runStats } from './commands/stats.js'
 import { runSplit } from './commands/split.js'
 import { runMergeNs } from './commands/merge-ns.js'
+import { runExportFlat } from './commands/export-flat.js'
 import { runDev } from './commands/dev.js'
 import { startUiServer } from '../ui-server/server.js'
 import { readConfig } from '../config/index.js'
@@ -175,6 +176,7 @@ switch (command) {
       dir:  typeof flags['dir'] === 'string' ? flags['dir'] : undefined,
       out:  typeof flags['out'] === 'string' ? flags['out'] : undefined,
       dry:  flags['dry'] === true,
+      keepExtra: flags['keep-extra'] === true,
       cwd:  process.cwd(),
     })
     break
@@ -183,6 +185,18 @@ switch (command) {
   case 'merge-ns': {
     const flags = parseFlags(rest)
     runMergeNs({
+      dir:    typeof flags['dir']    === 'string' ? flags['dir']    : undefined,
+      out:    typeof flags['out']    === 'string' ? flags['out']    : undefined,
+      dry:    flags['dry'] === true,
+      noSort: flags['no-sort'] === true,
+      cwd:    process.cwd(),
+    })
+    break
+  }
+
+  case 'export-flat': {
+    const flags = parseFlags(rest)
+    runExportFlat({
       dir:    typeof flags['dir']    === 'string' ? flags['dir']    : undefined,
       out:    typeof flags['out']    === 'string' ? flags['out']    : undefined,
       dry:    flags['dry'] === true,
@@ -289,12 +303,18 @@ Commands:
     --dir <path>                Source locales directory    (default: localesDir from config)
     --out <path>                Output directory            (default: <dir>/split)
     --dry                       Preview without writing files
+    --keep-extra                Keep composite packages that are not top-level keys
 
   merge-ns [options]            Merge per-namespace files back into flat locale JSON files
     --dir <path>                Namespace directory         (default: <localesDir>/split)
     --out <path>                Output directory            (default: localesDir from config)
     --dry                       Preview without writing files
     --no-sort                   Skip alphabetical key sort
+
+  export-flat [options]         Write split packages to flat locales/<code>.json files
+    --dir <path>                Namespace directory         (default: splitDir from config)
+    --out <path>                Output directory            (default: localesDir from config)
+    --dry                       Preview without writing files
 
   stale [options]               Show keys whose reference value changed since last translation
     --dir <path>                Locales directory       (default: src/locales)

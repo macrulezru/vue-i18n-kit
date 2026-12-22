@@ -1,6 +1,6 @@
 {
   "name": "vue-i18n-kit",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Vue 3 i18n layer over vue-i18n with lazy locale loading, composables, a Vite plugin and a CLI for extracting and managing translations.",
   "author": "macrulez <macrulezru@gmail.com> (https://macrulez.ru/en)",
   "license": "MIT",
@@ -41,12 +41,19 @@
       "types": "./dist/nuxt/module.d.ts",
       "import": "./dist/nuxt/module.mjs",
       "require": "./dist/nuxt/module.js"
+    },
+    "./client": {
+      "types": "./client.d.ts",
+      "import": "./dist/client.mjs",
+      "require": "./dist/client.js"
     }
   },
   "files": [
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/split.md",
+    "client.d.ts"
   ],
   "scripts": {
     "prepublishOnly": "npm run build",

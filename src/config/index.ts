@@ -105,7 +105,7 @@ export function deriveLocalesMap(
 ): Array<{ code: string; path: string; meta?: Record<string, unknown> }> {
   return config.locales.map(l => ({
     code: l.code,
-    path: resolve(cwd, l.path),
+    path: resolve(cwd, l.path ?? `${config.localesDir}/${l.code}.json`),
     ...(l.meta ? { meta: l.meta as Record<string, unknown> } : {}),
   }))
 }
